@@ -1,6 +1,7 @@
 # antigravity-memory-bank — Progress Tracker & Acceptance Matrix
 
 ## 1. High-Level Milestone Tracking
+- [x] **fix(cli): enforce immutable project repository non-intrusiveness rule (FEAT-156)** (`9136d75`)
 - [x] **fix(backlog): eliminate 94% CPU burn in bridge serve via bounded transcript sampling, mtime caches, and visibility-aware polling (FEAT-155)** (`698f220`)
 - [x] **fix(backlog): preserve completed plan IDs in activePlanTaskIds and block quiet auto-proceed after subset completion or in multi-ticket plans (BUG-155)** (`ea21d7a`)
 - [x] **fix(backlog): preserve completed plan IDs in activePlanTaskIds and block quiet auto-proceed after subset completion or in multi-ticket plans (BUG-155)** (`a6ebfb8`)
