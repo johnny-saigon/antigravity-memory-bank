@@ -2134,6 +2134,84 @@ describe('FEAT-111: Zero-Dependency E2E CLI Lifecycle (init, upgrade, sync, expo
     }
   });
 
+  test('3s. FEAT-157: global /start-all skill & fleet start command checkpoints all fleet repos non-intrusively and prints Fleet Bootstrap Matrix', () => {
+    // 1. Verify upstream & workspace /start-all skill files exist and are byte-identical
+    const skillUp = fs.readFileSync(path.join(REPO_ROOT, 'skills', 'start-all', 'SKILL.md'), 'utf8');
+    const skillWs = fs.readFileSync(path.join(REPO_ROOT, '.agents', 'skills', 'start-all', 'SKILL.md'), 'utf8');
+    assert.equal(skillUp, skillWs, 'FEAT-157: skills/start-all/SKILL.md and .agents/skills/start-all/SKILL.md must be byte-identical');
+    assert.match(skillUp, /fleet start/);
+
+    // 2. Create an isolated multi-repo fleet parent directory with 2 Memory Bank repositories
+    const fleetParent = fs.mkdtempSync(path.join(os.tmpdir(), 'ag-fleet-start-all-'));
+    try {
+      const repoA = path.join(fleetParent, 'alpha-app');
+      const repoB = path.join(fleetParent, 'beta-design');
+      fs.mkdirSync(repoA, { recursive: true });
+      fs.mkdirSync(repoB, { recursive: true });
+
+      const initRepo = (dir, name, tasks, customDocs = false) => {
+        execSync('git init', { cwd: dir, stdio: 'ignore' });
+        execSync('git config user.email "qa@example.com"', { cwd: dir, stdio: 'ignore' });
+        execSync('git config user.name "QA Bot"', { cwd: dir, stdio: 'ignore' });
+        fs.mkdirSync(path.join(dir, 'memory-bank'), { recursive: true });
+        fs.mkdirSync(path.join(dir, 'docs'), { recursive: true });
+        fs.mkdirSync(path.join(dir, 'scripts'), { recursive: true });
+        fs.writeFileSync(path.join(dir, 'memory-bank', 'activeContext.md'), `# ${name} — Active Context\n- Initial\n`, 'utf8');
+        fs.copyFileSync(path.join(REPO_ROOT, 'scripts', 'backlog.mjs'), path.join(dir, 'scripts', 'backlog.mjs'));
+        fs.copyFileSync(path.join(REPO_ROOT, 'scripts', 'sync-memory-context.mjs'), path.join(dir, 'scripts', 'sync-memory-context.mjs'));
+        fs.copyFileSync(path.join(REPO_ROOT, 'scripts', 'lint-memory.mjs'), path.join(dir, 'scripts', 'lint-memory.mjs'));
+        fs.writeFileSync(
+          path.join(dir, 'docs', 'backlog.json'),
+          JSON.stringify({ project: name, lastUpdated: new Date().toISOString(), tasks }, null, 2),
+          'utf8'
+        );
+        if (customDocs) {
+          fs.writeFileSync(path.join(dir, 'AGENTS.md'), '# Beta Custom Directives\n- Never overwrite.\n', 'utf8');
+          fs.writeFileSync(path.join(dir, 'DESIGN_SYSTEM.md'), '# Beta Design System\n- Stay at root.\n', 'utf8');
+        }
+        execSync('git add -A && git commit -m "chore: seed fleet repo"', { cwd: dir, stdio: 'ignore' });
+      };
+
+      initRepo(repoA, 'alpha-app', [
+        { id: 'FEAT-101', title: 'Build Global Fleet Dashboard', status: 'in_progress', priority: 'high', type: 'feature' },
+        { id: 'FEAT-102', title: 'Add Dark Theme', status: 'done', priority: 'medium', type: 'feature' }
+      ]);
+      initRepo(
+        repoB,
+        'beta-design',
+        [
+          { id: 'FEAT-201', title: 'Design Token Audit', status: 'ready', priority: 'high', type: 'feature' },
+          { id: 'FEAT-202', title: 'Typography Polish', status: 'todo', priority: 'low', type: 'feature' }
+        ],
+        true
+      );
+
+      // 3. Run `node bin/cli.mjs start-all --dir <fleetParent>`
+      const out = execFileSync(process.execPath, [CLI_PATH, 'start-all', '--dir', fleetParent], {
+        cwd: fleetParent,
+        env: testEnv,
+        encoding: 'utf8'
+      });
+
+      assert.match(out, /Global Fleet \/start-all Bootstrap Matrix/);
+      assert.match(out, /alpha-app/);
+      assert.match(out, /beta-design/);
+      assert.match(out, /FEAT-101/);
+      assert.match(out, /FEAT-201/);
+      assert.match(out, /Fleet Totals: 1 IN PROGRESS · 1 READY · 1 TO DO · 1 DONE/);
+      assert.equal(fs.existsSync(path.join(repoA, 'docs', 'backlog.html')), true, 'FEAT-157: fleet start must render backlog.html for alpha-app');
+      assert.equal(fs.existsSync(path.join(repoB, 'docs', 'backlog.html')), true, 'FEAT-157: fleet start must render backlog.html for beta-design');
+
+      // 4. Verify FEAT-156 non-intrusiveness: custom AGENTS.md & DESIGN_SYSTEM.md untouched and git index clean
+      assert.equal(fs.readFileSync(path.join(repoB, 'AGENTS.md'), 'utf8'), '# Beta Custom Directives\n- Never overwrite.\n');
+      assert.equal(fs.readFileSync(path.join(repoB, 'DESIGN_SYSTEM.md'), 'utf8'), '# Beta Design System\n- Stay at root.\n');
+      assert.equal(fs.existsSync(path.join(repoB, 'docs', 'archive', 'DESIGN_SYSTEM.md')), false);
+      assert.equal(execSync('git diff --cached --name-only', { cwd: repoB, encoding: 'utf8' }).trim(), '');
+    } finally {
+      fs.rmSync(fleetParent, { recursive: true, force: true });
+    }
+  });
+
   test('4. export & uninstall: archives consolidated memory backup and cleanly removes Memory Bank files', () => {
     const exportOut = execFileSync(process.execPath, [CLI_PATH, 'export', tmpRepo], {
       cwd: tmpRepo,

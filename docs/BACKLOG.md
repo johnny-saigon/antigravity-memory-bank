@@ -902,6 +902,19 @@ This board tracks active development tickets, feature backlogs, architecture ini
 
 ---
 
+### FEAT-157: Global /start-all skill and CLI fleet start across the entire Memory Bank fleet
+- **Status:** Completed (`DONE`)
+- **Priority:** High
+- **Components:** `bin/cli.mjs`, `skills/start-all/SKILL.md`, `.agents/skills/start-all/SKILL.md`, `scripts/lint-memory.mjs`, `AGENTS.md`, `templates/AGENTS.md.tpl`, `tests/cli-e2e.test.mjs`
+- **Description:** Implement /start-all global and workspace skill plus npx antigravity-memory-bank fleet start (and start-all alias) to execute non-intrusive /clear & /compact pre-flight, watermark reset, and unified Fleet Status & Backlog Matrix reporting across all Memory Bank repositories and linked worktrees.
+- **Technical Specification:**
+  Global /start feature across the entire Memory Bank fleet (fleet start & /start --fleet)
+- **Acceptance Criteria:**
+  - [x] Implement and verify Global /start feature across the entire Memory Bank fleet (fleet start & /start --fleet) across scripts/lint-memory.mjs, scripts/sync-memory-context.mjs
+  - [x] Pass deterministic lint, typecheck, and automated test verification (npm test)
+
+---
+
 ## 2. Active Quality Assurance & Release Validation
 
 ### FEAT-111: Automated Zero-Dependency E2E CLI Test Suite (init, upgrade, sync, export, uninstall)

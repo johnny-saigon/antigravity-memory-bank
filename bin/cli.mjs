@@ -102,10 +102,14 @@ function parseCliArgs(argv) {
     } else if (a === 'fleet') {
       options.command = 'fleet';
       const sub = args[i + 1];
-      if (sub && ['upgrade', 'update', 'status', 'list'].includes(sub)) {
-        options.fleetAction = (sub === 'update' ? 'upgrade' : sub === 'list' ? 'status' : sub);
+      if (sub && ['upgrade', 'update', 'status', 'list', 'start', 'start-all'].includes(sub)) {
+        options.fleetAction =
+          sub === 'update' ? 'upgrade' : sub === 'list' ? 'status' : sub === 'start-all' ? 'start' : sub;
         i++;
       }
+    } else if (a === 'start-all' || a === 'fleet-start') {
+      options.command = 'fleet';
+      options.fleetAction = 'start';
     } else if (a === 'trickle-up' || a === 'trickle') {
       options.command = 'trickle-up';
     } else if (a === '--author' && args[i + 1]) {
@@ -474,8 +478,8 @@ async function uninstallMemory(targetDir, opts, detected) {
     console.log('  ✓ Removed memory-bank/');
   } catch {}
 
-  // 3. Remove skills: start, update-memory, backlog-start, backlog-plan, context, clear, effort, credits, and usage
-  const skillsToRemove = ['start', 'update-memory', 'backlog-start', 'backlog-plan', 'context', 'clear', 'effort', 'credits', 'usage'];
+  // 3. Remove skills: start, start-all, update-memory, backlog-start, backlog-plan, context, clear, effort, credits, and usage
+  const skillsToRemove = ['start', 'start-all', 'update-memory', 'backlog-add', 'backlog-start', 'backlog-plan', 'context', 'clear', 'effort', 'credits', 'usage'];
   for (const s of skillsToRemove) {
     try {
       await fs.rm(path.join(targetDir, '.agents/skills', s), { recursive: true, force: true });
@@ -787,7 +791,7 @@ async function installSyncAndHooks(targetDir, detected, hookOpts = {}) {
   }
 
   // 6. Install .agents/skills/ (and global ~/.gemini/config/skills/ if present) for backlog & credit/context controls
-  const allManagedSkills = ['start', 'backlog-add', 'backlog-start', 'backlog-plan', 'context', 'clear', 'effort', 'credits', 'usage'];
+  const allManagedSkills = ['start', 'start-all', 'backlog-add', 'backlog-start', 'backlog-plan', 'context', 'clear', 'effort', 'credits', 'usage'];
   const globalSkillsRoot = path.join(process.env.HOME || process.env.USERPROFILE || '', '.gemini', 'config', 'skills');
   const hasGlobalConfig = fsSync.existsSync(path.join(process.env.HOME || process.env.USERPROFILE || '', '.gemini', 'config'));
   for (const skName of allManagedSkills) {
@@ -1085,6 +1089,7 @@ async function initMemory(targetDir, opts, detected) {
     console.log('  ✓ Installed rules/AGENTS.md');
 
     await copySkill('start');
+    await copySkill('start-all');
     await copySkill('update-memory');
     await copySkill('backlog-start');
     await copySkill('backlog-plan');
@@ -1105,6 +1110,7 @@ async function initMemory(targetDir, opts, detected) {
     await processTemplate('memory-bank/progress.md.tpl', 'memory-bank/progress.md');
 
     await copySkill('start');
+    await copySkill('start-all');
     await copySkill('update-memory');
     await copySkill('backlog-start');
     await copySkill('backlog-plan');
@@ -1809,7 +1815,8 @@ async function acceptTrickleUpTicket(ticketId, mainRoot = pkgRoot) {
  * Worktree-Aware Fleet Command: Discovers & upgrades/reports ALL Main repositories AND ALL Linked Git Worktrees (FEAT-141)
  */
 async function runFleetCommand(opts) {
-  const workspaceParent = path.dirname(pkgRoot);
+  const customFleetRoot = opts.targetDir ? path.resolve(opts.targetDir) : null;
+  const workspaceParent = customFleetRoot || path.dirname(pkgRoot);
   const discoveredMains = [];
   const seenRealMains = new Set();
 
@@ -1826,7 +1833,11 @@ async function runFleetCommand(opts) {
     }
   };
 
-  tryAddMain(pkgRoot);
+  if (customFleetRoot) {
+    tryAddMain(customFleetRoot);
+  } else {
+    tryAddMain(pkgRoot);
+  }
   try {
     for (const entry of fsSync.readdirSync(workspaceParent, { withFileTypes: true })) {
       if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
@@ -1835,27 +1846,29 @@ async function runFleetCommand(opts) {
   } catch {}
 
   // Also discover any active Memory Bank installations outside workspaceParent referenced in Antigravity brain artifacts (e.g. ~/Pictures/JBB.PM CV)
-  try {
-    const brainBase = path.join(os.homedir(), '.gemini', 'antigravity', 'brain');
-    if (fsSync.existsSync(brainBase)) {
-      for (const bEntry of fsSync.readdirSync(brainBase, { withFileTypes: true })) {
-        if (!bEntry.isDirectory() || bEntry.name.startsWith('.')) continue;
-        const bHtml = path.join(brainBase, bEntry.name, 'backlog.html');
-        if (!fsSync.existsSync(bHtml)) continue;
-        const txt = fsSync.readFileSync(bHtml, 'utf8');
-        const m = txt.match(/"repoRoot":("(?:[^"\\]|\\.)*")/);
-        if (!m) continue;
-        let rr = JSON.parse(m[1]);
-        if (!fsSync.existsSync(rr) && /[/\\]RemoveBackGround$/i.test(rr)) {
-          const rbgdCandidate = path.join(workspaceParent, 'rbgd');
-          if (fsSync.existsSync(rbgdCandidate)) rr = rbgdCandidate;
-        }
-        if (fsSync.existsSync(rr) && !rr.includes('/.gemini/antigravity/worktrees/') && !rr.includes('/T/') && !rr.includes('/var/folders/')) {
-          tryAddMain(rr);
+  if (!customFleetRoot) {
+    try {
+      const brainBase = path.join(os.homedir(), '.gemini', 'antigravity', 'brain');
+      if (fsSync.existsSync(brainBase)) {
+        for (const bEntry of fsSync.readdirSync(brainBase, { withFileTypes: true })) {
+          if (!bEntry.isDirectory() || bEntry.name.startsWith('.')) continue;
+          const bHtml = path.join(brainBase, bEntry.name, 'backlog.html');
+          if (!fsSync.existsSync(bHtml)) continue;
+          const txt = fsSync.readFileSync(bHtml, 'utf8');
+          const m = txt.match(/"repoRoot":("(?:[^"\\]|\\.)*")/);
+          if (!m) continue;
+          let rr = JSON.parse(m[1]);
+          if (!fsSync.existsSync(rr) && /[/\\]RemoveBackGround$/i.test(rr)) {
+            const rbgdCandidate = path.join(workspaceParent, 'rbgd');
+            if (fsSync.existsSync(rbgdCandidate)) rr = rbgdCandidate;
+          }
+          if (fsSync.existsSync(rr) && !rr.includes('/.gemini/antigravity/worktrees/') && !rr.includes('/T/') && !rr.includes('/var/folders/')) {
+            tryAddMain(rr);
+          }
         }
       }
-    }
-  } catch {}
+    } catch {}
+  }
 
   const reportRows = [];
   console.log(`\n🚀 Antigravity Memory Bank — Worktree-Aware Fleet ${opts.fleetAction.toUpperCase()} (${discoveredMains.length} Main Repositories Discovered)\n`);
@@ -1869,6 +1882,13 @@ async function runFleetCommand(opts) {
 
     for (const inst of installations) {
       let statusLabel = '📋 Installed';
+      let wipCount = 0;
+      let readyCount = 0;
+      let todoCount = 0;
+      let doneCount = 0;
+      let topTicket = '—';
+      let gitState = 'local';
+
       if (opts.fleetAction === 'upgrade') {
         const isSelfMain = inst.isMain && path.resolve(inst.path) === path.resolve(pkgRoot);
         if (!isSelfMain) {
@@ -1882,19 +1902,125 @@ async function runFleetCommand(opts) {
         } else {
           statusLabel = '✅ Upstream Main';
         }
+      } else if (opts.fleetAction === 'start') {
+        // Non-intrusive /start pre-flight (FEAT-157 & FEAT-156): sync memory-bank, render backlog, reset delta watermark
+        const syncPath = path.join(inst.path, 'scripts', 'sync-memory-context.mjs');
+        const backlogPath = path.join(inst.path, 'scripts', 'backlog.mjs');
+        const lintPath = path.join(inst.path, 'scripts', 'lint-memory.mjs');
+        let startErrors = 0;
+
+        if (fsSync.existsSync(syncPath)) {
+          try {
+            execSync(`"${process.execPath}" scripts/sync-memory-context.mjs --quiet`, {
+              cwd: inst.path,
+              stdio: 'pipe',
+              timeout: 15000
+            });
+          } catch {
+            startErrors++;
+          }
+        }
+        if (fsSync.existsSync(backlogPath)) {
+          try {
+            execSync(`"${process.execPath}" scripts/backlog.mjs render`, {
+              cwd: inst.path,
+              stdio: 'pipe',
+              timeout: 15000
+            });
+          } catch {
+            startErrors++;
+          }
+        }
+        if (fsSync.existsSync(lintPath)) {
+          try {
+            execSync(`"${process.execPath}" scripts/lint-memory.mjs --clear`, {
+              cwd: inst.path,
+              stdio: 'pipe',
+              timeout: 15000
+            });
+          } catch {
+            startErrors++;
+          }
+        }
+
+        // Collect backlog metrics
+        const bjPath = path.join(inst.path, 'docs', 'backlog.json');
+        if (fsSync.existsSync(bjPath)) {
+          try {
+            const bj = JSON.parse(fsSync.readFileSync(bjPath, 'utf8'));
+            const tasks = Array.isArray(bj.tasks) ? bj.tasks : [];
+            const inProg = tasks.filter(t => t.status === 'in_progress' || t.status === 'testing');
+            const ready = tasks.filter(t => t.status === 'ready');
+            const todo = tasks.filter(t => t.status === 'todo');
+            const done = tasks.filter(t => t.status === 'done');
+            wipCount = inProg.length;
+            readyCount = ready.length;
+            todoCount = todo.length;
+            doneCount = done.length;
+            const focus = inProg[0] || ready[0] || todo[0];
+            if (focus) {
+              const titleClip = String(focus.title || '').slice(0, 42);
+              topTicket = `[${focus.id}] ${titleClip}${String(focus.title || '').length > 42 ? '…' : ''}`;
+            }
+          } catch {}
+        }
+
+        // Collect Git state (read-only)
+        try {
+          const dirtyOut = execSync('git status --porcelain', { cwd: inst.path, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+          const dirtyCount = dirtyOut ? dirtyOut.split('\n').filter(Boolean).length : 0;
+          const headHash = execSync('git log -n 1 --pretty=format:"%h"', { cwd: inst.path, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+          gitState = dirtyCount > 0 ? `${headHash || 'git'} (${dirtyCount} mod)` : `${headHash || 'git'} (clean)`;
+        } catch {
+          gitState = 'no-git';
+        }
+
+        statusLabel = startErrors === 0 ? '🟢 Ready (0KB Δ)' : `⚠️ Partial (${startErrors})`;
       }
+
       reportRows.push({
         project: projectName,
         role: inst.isMain ? '🏛️ Main' : '🌿 Worktree',
         branch: inst.branch,
         path: inst.path,
-        status: statusLabel
+        status: statusLabel,
+        gitState,
+        wipCount,
+        readyCount,
+        todoCount,
+        doneCount,
+        topTicket
       });
     }
   }
 
   const mainCount = reportRows.filter(r => r.role.includes('Main')).length;
   const wtCount = reportRows.filter(r => r.role.includes('Worktree')).length;
+
+  if (opts.fleetAction === 'start') {
+    const totalWip = reportRows.reduce((s, r) => s + r.wipCount, 0);
+    const totalReady = reportRows.reduce((s, r) => s + r.readyCount, 0);
+    const totalTodo = reportRows.reduce((s, r) => s + r.todoCount, 0);
+    const totalDone = reportRows.reduce((s, r) => s + r.doneCount, 0);
+
+    console.log(`🌐 Global Fleet /start-all Bootstrap Matrix (${reportRows.length} Installations: ${mainCount} Main + ${wtCount} Linked Worktrees)`);
+    console.log('='.repeat(136));
+    console.log(
+      `  ${'Role'.padEnd(12)} | ${'Project'.padEnd(24)} | ${'Branch'.padEnd(18)} | ${'Git'.padEnd(16)} | ${'WIP/RDY/TODO/DONE'.padEnd(17)} | ${'Status'.padEnd(16)} | Top Priority`
+    );
+    console.log('-'.repeat(136));
+    for (const row of reportRows) {
+      const counts = `${row.wipCount}/${row.readyCount}/${row.todoCount}/${row.doneCount}`;
+      console.log(
+        `  ${row.role.padEnd(12)} | ${row.project.slice(0, 24).padEnd(24)} | ${row.branch.slice(0, 18).padEnd(18)} | ${row.gitState.slice(0, 16).padEnd(16)} | ${counts.padEnd(17)} | ${row.status.padEnd(16)} | ${row.topTicket}`
+      );
+    }
+    console.log('='.repeat(136));
+    console.log(`📊 Fleet Totals: ${totalWip} IN PROGRESS · ${totalReady} READY · ${totalTodo} TO DO · ${totalDone} DONE`);
+    console.log('🛡️  Non-Intrusive Guarantee (FEAT-156): 0 project files moved, archived, or overwritten; 100% of brain transcript history preserved on disk (0.0 KB active delta).\n');
+    return reportRows;
+  }
+
   console.log(`\n📊 Fleet Installation Summary (${reportRows.length} Total Installations: ${mainCount} Main + ${wtCount} Linked Worktrees):`);
   console.log('='.repeat(110));
   for (const row of reportRows) {

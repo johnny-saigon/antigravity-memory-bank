@@ -25,6 +25,7 @@
     "test:bricks": "node --test bricks/user-profile/testing/contract.spec.ts",
     "test": "node scripts/lint-memory.mjs && node --test tests/cli-e2e.test.mjs bricks/user-profile/testing/contract.spec.ts",
     "memory:sync": "node scripts/sync-memory-context.mjs",
+    "memory:start-all": "node bin/cli.mjs fleet start",
     "memory:organize": "node bin/cli.mjs organize",
     "memory:upgrade": "node bin/cli.mjs upgrade",
     "memory:export": "node bin/cli.mjs export",
