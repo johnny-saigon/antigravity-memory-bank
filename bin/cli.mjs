@@ -126,6 +126,8 @@ function parseCliArgs(argv) {
       options.command = 'sync';
     } else if (a === '--dry-run') {
       options.dryRun = true;
+    } else if (a === '--organize') {
+      options.organize = true;
     } else if (a === '--no-organize') {
       options.noOrganize = true;
     } else if ((a === '--dir' || a === '-d') && args[i + 1]) {
@@ -661,7 +663,9 @@ async function syncMemory(targetDir, opts) {
 /**
  * Installs incremental synchronizer, automated git hooks, and package scripts
  */
-async function installSyncAndHooks(targetDir, detected) {
+async function installSyncAndHooks(targetDir, detected, hookOpts = {}) {
+  const isUpgrade = Boolean(hookOpts.isUpgrade);
+  const isFleetUpgrade = Boolean(hookOpts.isFleetUpgrade);
   // 1. Install scripts/sync-memory-context.mjs
   const syncSrc = path.join(pkgRoot, 'scripts/sync-memory-context.mjs');
   const syncDest = path.join(targetDir, 'scripts/sync-memory-context.mjs');
@@ -727,26 +731,23 @@ async function installSyncAndHooks(targetDir, detected) {
   }
 
   // 4. Install docs/BACKLOG_GUIDE.md, docs/PLANNING_GUIDE.md, docs/BRICK_ARCHITECTURE_GUIDE.md, and .agents/rules/brick-governance.md
-  const guideSrc = path.join(pkgRoot, 'templates/docs/BACKLOG_GUIDE.md');
-  const guideDest = path.join(targetDir, 'docs/BACKLOG_GUIDE.md');
-  await fs.mkdir(path.dirname(guideDest), { recursive: true });
-  await fs.copyFile(guideSrc, guideDest);
-  console.log('  ✓ Installed docs/BACKLOG_GUIDE.md (decoupled backlog guide)');
-
-  const creditsCheatSrc = path.join(pkgRoot, 'templates/docs/CREDITS_CHEATSHEET.md');
-  const creditsCheatDest = path.join(targetDir, 'docs/CREDITS_CHEATSHEET.md');
-  await fs.copyFile(creditsCheatSrc, creditsCheatDest);
-  console.log('  ✓ Installed docs/CREDITS_CHEATSHEET.md (Credits CheatSheet — AGY 3-family model & Q/C ROI guide)');
-
-  const planGuideSrc = path.join(pkgRoot, 'templates/docs/PLANNING_GUIDE.md');
-  const planGuideDest = path.join(targetDir, 'docs/PLANNING_GUIDE.md');
-  await fs.copyFile(planGuideSrc, planGuideDest);
-  console.log('  ✓ Installed docs/PLANNING_GUIDE.md (3-artifact planning mode guide)');
-
-  const brickGuideSrc = path.join(pkgRoot, 'templates/docs/BRICK_ARCHITECTURE_GUIDE.md');
-  const brickGuideDest = path.join(targetDir, 'docs/BRICK_ARCHITECTURE_GUIDE.md');
-  await fs.copyFile(brickGuideSrc, brickGuideDest);
-  console.log('  ✓ Installed docs/BRICK_ARCHITECTURE_GUIDE.md (3-tier pluggable UX/UI & brick architecture guide)');
+  // Immutable Project Repository Non-Intrusiveness Rule (FEAT-156):
+  // During upgrade / fleet upgrade, only update guide docs in docs/ if they already exist in the project.
+  const guideDocs = [
+    { src: 'templates/docs/BACKLOG_GUIDE.md', dest: 'docs/BACKLOG_GUIDE.md', label: 'decoupled backlog guide' },
+    { src: 'templates/docs/CREDITS_CHEATSHEET.md', dest: 'docs/CREDITS_CHEATSHEET.md', label: 'Credits CheatSheet — AGY 3-family model & Q/C ROI guide' },
+    { src: 'templates/docs/PLANNING_GUIDE.md', dest: 'docs/PLANNING_GUIDE.md', label: '3-artifact planning mode guide' },
+    { src: 'templates/docs/BRICK_ARCHITECTURE_GUIDE.md', dest: 'docs/BRICK_ARCHITECTURE_GUIDE.md', label: '3-tier pluggable UX/UI & brick architecture guide' }
+  ];
+  for (const gd of guideDocs) {
+    const gSrc = path.join(pkgRoot, gd.src);
+    const gDest = path.join(targetDir, gd.dest);
+    if (!isUpgrade || fsSync.existsSync(gDest)) {
+      await fs.mkdir(path.dirname(gDest), { recursive: true });
+      await fs.copyFile(gSrc, gDest);
+      console.log(`  ✓ Installed ${gd.dest} (${gd.label})`);
+    }
+  }
 
   const brickGovSrc = path.join(pkgRoot, 'templates/rules/brick-governance.md.tpl');
   const brickGovDest = path.join(targetDir, '.agents/rules/brick-governance.md');
@@ -911,27 +912,29 @@ async function installSyncAndHooks(targetDir, detected) {
       pkgUpdated = true;
     }
 
-    if (pkgUpdated) {
+    if (pkgUpdated && !isFleetUpgrade) {
       await fs.writeFile(pkgPath, JSON.stringify(pkg, null, 2) + '\n', 'utf8');
     }
   } catch {}
 
-  // 4. Install CI workflow if .github directory exists
+  // 4. Install CI workflow if .github directory exists (only during init, never uninvited during upgrade/fleet upgrade)
   const githubDir = path.join(targetDir, '.github');
-  try {
-    await fs.access(githubDir);
-    const workflowsDir = path.join(githubDir, 'workflows');
-    await fs.mkdir(workflowsDir, { recursive: true });
-    const ciSrc = path.join(pkgRoot, 'templates/github/workflows/memory-bank-sync.yml.tpl');
-    const ciDest = path.join(workflowsDir, 'memory-bank-sync.yml');
+  if (!isUpgrade) {
     try {
-      await fs.access(ciDest);
-      console.log('  ↷ Existing .github/workflows/memory-bank-sync.yml preserved');
-    } catch {
-      await fs.copyFile(ciSrc, ciDest);
-      console.log('  ✓ Installed CI workflow: .github/workflows/memory-bank-sync.yml');
-    }
-  } catch {}
+      await fs.access(githubDir);
+      const workflowsDir = path.join(githubDir, 'workflows');
+      await fs.mkdir(workflowsDir, { recursive: true });
+      const ciSrc = path.join(pkgRoot, 'templates/github/workflows/memory-bank-sync.yml.tpl');
+      const ciDest = path.join(workflowsDir, 'memory-bank-sync.yml');
+      try {
+        await fs.access(ciDest);
+        console.log('  ↷ Existing .github/workflows/memory-bank-sync.yml preserved');
+      } catch {
+        await fs.copyFile(ciSrc, ciDest);
+        console.log('  ✓ Installed CI workflow: .github/workflows/memory-bank-sync.yml');
+      }
+    } catch {}
+  }
 }
 
 /**
@@ -1262,34 +1265,43 @@ Immediately after closing the previous session, initialize the new working cycle
   await fs.writeFile(updateSkillDest, upgradedSkill, 'utf8');
   console.log('  ✓ Upgraded .agents/skills/update-memory/SKILL.md (2-phase continuous lifecycle)');
 
-  // 4. Upgrade Operational Mandates in AGENTS.md and enforce < 50 lines Progressive Disclosure root architecture
+  // 4. Upgrade Operational Mandates in AGENTS.md ONLY if AGENTS.md is a Memory Bank template (< 80 lines & template header) or --force
   if (agentsContent) {
-    let customSection = '';
-    const customIdx = agentsContent.indexOf('### PROJECT_CUSTOM_DIRECTIVES');
-    if (customIdx !== -1) {
-      customSection = '\n' + agentsContent.slice(customIdx).trim() + '\n';
-    }
+    const agentsLines = agentsContent.split(/\r?\n/).length;
+    const isMemoryBankTemplateAgents =
+      /^#\s+Antigravity Agent Directives\s+[—-]/m.test(agentsContent) &&
+      agentsLines <= 80;
 
-    const tplPath = path.join(pkgRoot, 'templates/AGENTS.md.tpl');
-    let cleanAgents = await fs.readFile(tplPath, 'utf8');
-    const replacements = {
-      '{{PROJECT_NAME}}': projectTitle,
-      '{{PROJECT_TAGLINE}}': detected.description || detected.tagline || 'AI-native application',
-      '{{FRONTEND_TECH}}': detected.frontend || 'Frontend',
-      '{{BACKEND_TECH}}': detected.backend || 'Backend',
-      '{{DATABASE_TECH}}': detected.db || 'Database',
-      '{{PORT}}': detected.port || '3000',
-      '{{HEALTH_URL}}': detected.health || `http://localhost:${detected.port || '3000'}/health`
-    };
-    for (const [k, v] of Object.entries(replacements)) {
-      cleanAgents = cleanAgents.replaceAll(k, v);
-    }
-    if (customSection) {
-      cleanAgents = cleanAgents.trimEnd() + '\n' + customSection;
-    }
+    if (!isMemoryBankTemplateAgents && !opts.force) {
+      console.log('  ↷ Preserved existing custom project AGENTS.md (immutable repository non-intrusiveness rule)');
+    } else {
+      let customSection = '';
+      const customIdx = agentsContent.indexOf('### PROJECT_CUSTOM_DIRECTIVES');
+      if (customIdx !== -1) {
+        customSection = '\n' + agentsContent.slice(customIdx).trim() + '\n';
+      }
 
-    await fs.writeFile(agentsPath, cleanAgents, 'utf8');
-    console.log('  ✓ Upgraded AGENTS.md (<50 lines progressive-disclosure root, /context verification, credit/token frugality & strict E2E verification)');
+      const tplPath = path.join(pkgRoot, 'templates/AGENTS.md.tpl');
+      let cleanAgents = await fs.readFile(tplPath, 'utf8');
+      const replacements = {
+        '{{PROJECT_NAME}}': projectTitle,
+        '{{PROJECT_TAGLINE}}': detected.description || detected.tagline || 'AI-native application',
+        '{{FRONTEND_TECH}}': detected.frontend || 'Frontend',
+        '{{BACKEND_TECH}}': detected.backend || 'Backend',
+        '{{DATABASE_TECH}}': detected.db || 'Database',
+        '{{PORT}}': detected.port || '3000',
+        '{{HEALTH_URL}}': detected.health || `http://localhost:${detected.port || '3000'}/health`
+      };
+      for (const [k, v] of Object.entries(replacements)) {
+        cleanAgents = cleanAgents.replaceAll(k, v);
+      }
+      if (customSection) {
+        cleanAgents = cleanAgents.trimEnd() + '\n' + customSection;
+      }
+
+      await fs.writeFile(agentsPath, cleanAgents, 'utf8');
+      console.log('  ✓ Upgraded AGENTS.md (<50 lines progressive-disclosure root, /context verification, credit/token frugality & strict E2E verification)');
+    }
   }
 
   // 4b. Upgrade .agents/rules/infra.md & .agents/rules/negative-constraints.md with valid YAML frontmatter (trigger: model_decision) & Frugality Deny-List
@@ -1329,13 +1341,26 @@ Immediately after closing the previous session, initialize the new working cycle
   }
 
   // 6. Install sync script, git hooks, package scripts, and CI workflows
-  await installSyncAndHooks(targetDir, detected);
+  await installSyncAndHooks(targetDir, detected, {
+    isUpgrade: true,
+    isFleetUpgrade: Boolean(opts.isFleetUpgrade)
+  });
 
-  // 6b. Discover, adapt, and migrate existing boards and bug records into the decoupled backlog
-  const backlogResult = await adaptExistingBacklog(targetDir, projectTitle);
+  // 6b. Discover, adapt, and migrate existing boards into the decoupled backlog (skip during background fleet upgrade if backlog.json already has tasks[])
+  let shouldAdaptBacklog = true;
+  if (opts.isFleetUpgrade && fsSync.existsSync(path.join(targetDir, 'docs/backlog.json'))) {
+    try {
+      const parsedBj = JSON.parse(fsSync.readFileSync(path.join(targetDir, 'docs/backlog.json'), 'utf8'));
+      if (Array.isArray(parsedBj.tasks)) shouldAdaptBacklog = false;
+    } catch {}
+  }
+  if (shouldAdaptBacklog) {
+    await adaptExistingBacklog(targetDir, projectTitle);
+  }
 
-  // 6c. Organize repository root & AI-native directory structure (relocate loose root specs to docs/, rewrite links, harden .gitignore)
-  if (!opts.noOrganize) {
+  // 6c. Immutable Project Repository Non-Intrusiveness Rule (FEAT-156):
+  // NEVER run organizeRepositoryStructure during upgrade or fleet upgrade unless --organize is explicitly requested.
+  if (opts.organize && !opts.noOrganize && !opts.isFleetUpgrade) {
     await organizeRepositoryStructure(targetDir, {
       pkgRoot,
       projectName: projectTitle,
@@ -1351,10 +1376,10 @@ Immediately after closing the previous session, initialize the new working cycle
     console.log(`  ✓ Synchronized memory-bank/integrationsAndCustomizations.md (${custUpgrade.envKeyCount} env keys, ${custUpgrade.mcpCount} MCP servers, ${custUpgrade.rulesCount} rules, ${custUpgrade.skillsCount} skills)`);
   }
 
-  // Render initial Review pane artifacts
+  // Render initial Review pane artifacts (NEVER touch Git staging index unless --commit was explicitly requested)
   try {
     execSync('node scripts/backlog.mjs render', { cwd: targetDir, stdio: 'inherit' });
-    if (detected.hasGit) {
+    if (detected.hasGit && opts.commit) {
       execSync('git rm --cached -f docs/backlog.html .DS_Store 2>/dev/null || true', { cwd: targetDir, stdio: 'pipe' });
     }
   } catch (err) {
@@ -1792,7 +1817,10 @@ async function runFleetCommand(opts) {
     if (!fsSync.existsSync(dirPath)) return;
     const real = fsSync.realpathSync(path.resolve(dirPath));
     if (seenRealMains.has(real)) return;
-    if (fsSync.existsSync(path.join(real, 'memory-bank')) || fsSync.existsSync(path.join(real, 'AGENTS.md'))) {
+    if (
+      fsSync.existsSync(path.join(real, 'memory-bank')) &&
+      fsSync.existsSync(path.join(real, 'scripts', 'backlog.mjs'))
+    ) {
       seenRealMains.add(real);
       discoveredMains.push(real);
     }
@@ -1849,7 +1877,7 @@ async function runFleetCommand(opts) {
           }
           const instDetected = await detectProjectContext(inst.path);
           if (!inst.isMain) instDetected.isSelfRepo = false; // Linked worktrees must receive updated scripts/skills/AGENTS.md
-          await upgradeMemory(inst.path, { ...opts, isWorktreeChild: true, yes: true, noTrickleUp: true }, instDetected);
+          await upgradeMemory(inst.path, { ...opts, isWorktreeChild: true, isFleetUpgrade: true, yes: true, noTrickleUp: true }, instDetected);
           statusLabel = '✅ Upgraded';
         } else {
           statusLabel = '✅ Upstream Main';

@@ -892,6 +892,16 @@ This board tracks active development tickets, feature backlogs, architecture ini
 
 ---
 
+### FEAT-156: Enforce immutable non-intrusiveness rule: upgrade, fleet upgrade, and background sync hooks must never move, archive, overwrite, or scaffold project repository files
+- **Status:** Completed (`DONE`)
+- **Priority:** High
+- **Components:** `scripts/sync-living-docs.mjs`, `scripts/sync-memory-context.mjs`, `bricks/user-profile/platforms/web/themed-ui/UserProfileSettingsView.tsx`
+- **Acceptance Criteria:**
+  - [x] Implement and verify Enforce immutable non-intrusiveness rule: upgrade, fleet upgrade, and background sync hooks must never move, archive, overwrite, or scaffold project repository files across scripts/sync-living-docs.mjs, scripts/sync-memory-context.mjs, bricks/user-profile/platforms/web/themed-ui/UserProfileSettingsView.tsx
+  - [x] Add both a non-regression unit/component test and an E2E test verifying the fix
+
+---
+
 ## 2. Active Quality Assurance & Release Validation
 
 ### FEAT-111: Automated Zero-Dependency E2E CLI Test Suite (init, upgrade, sync, export, uninstall)

@@ -1,6 +1,6 @@
 {
   "version": "1.0.0",
-  "lastUpdated": "2026-11-29T15:53:19.320Z",
+  "lastUpdated": "2026-11-29T16:21:24.820Z",
   "project": "antigravity-memory-bank",
   "tasks": [
     {
@@ -3708,6 +3708,65 @@
           "at": "2026-11-29T15:53:18.924Z"
         }
       ]
+    },
+    {
+      "id": "FEAT-156",
+      "type": "bug",
+      "title": "Enforce immutable non-intrusiveness rule: upgrade, fleet upgrade, and background sync hooks must never move, archive, overwrite, or scaffold project repository files",
+      "status": "done",
+      "priority": "high",
+      "components": [
+        "scripts/sync-living-docs.mjs",
+        "scripts/sync-memory-context.mjs",
+        "bricks/user-profile/platforms/web/themed-ui/UserProfileSettingsView.tsx"
+      ],
+      "attachments": [],
+      "description": "",
+      "spec": "",
+      "acceptanceCriteria": [
+        "Implement and verify Enforce immutable non-intrusiveness rule: upgrade, fleet upgrade, and background sync hooks must never move, archive, overwrite, or scaffold project repository files across scripts/sync-living-docs.mjs, scripts/sync-memory-context.mjs, bricks/user-profile/platforms/web/themed-ui/UserProfileSettingsView.tsx",
+        "Add both a non-regression unit/component test and an E2E test verifying the fix"
+      ],
+      "annotations": {
+        "annotatedAt": "2026-11-29T16:13:21.417Z",
+        "complexityTier": "tier3_two_stage_plan",
+        "recommendedPlanModel": "Gemini 4 Argon (High) / Gemini 4 Carbon (High)",
+        "recommendedCodeModel": "Gemini 4 Neon (Medium) / Claude Sonnet 5.5 (Medium)",
+        "estimatedSavings": "55%–80% via Two-Stage Split Routing (Plan -> READY -> Code)"
+      },
+      "actionItems": [
+        {
+          "id": "FEAT-156-ACT-1",
+          "text": "Implement and verify Enforce immutable non-intrusiveness rule: upgrade, fleet upgrade, and background sync hooks must never move, archive, overwrite, or scaffold project repository files across scripts/sync-living-docs.mjs, scripts/sync-memory-context.mjs, bricks/user-profile/platforms/web/themed-ui/UserProfileSettingsView.tsx",
+          "owner": "antigravity",
+          "done": true
+        },
+        {
+          "id": "FEAT-156-ACT-2",
+          "text": "Add both a non-regression unit/component test and an E2E test verifying the fix",
+          "owner": "antigravity",
+          "done": true
+        }
+      ],
+      "branch": "main",
+      "worktree": "antigravity-memory-bank",
+      "activeBranches": [
+        "main"
+      ],
+      "startedAt": "2026-11-29T16:21:24.558Z",
+      "stateHistory": [
+        {
+          "status": "in_progress",
+          "activity": "coding",
+          "at": "2026-11-29T16:21:24.558Z"
+        },
+        {
+          "status": "done",
+          "activity": null,
+          "at": "2026-11-29T16:21:24.818Z"
+        }
+      ],
+      "completedAt": "2026-11-29T16:21:24.818Z"
     }
   ],
   "milestones": [
@@ -3730,7 +3789,7 @@
   "meta": {
     "effortLevel": "low",
     "effortUpdatedAt": "2026-10-31T01:38:26.918Z",
-    "lastBrainDir": "/Users/jbb/.gemini/antigravity/brain/d222142b-b47b-4025-801b-a66363a5c9ab"
+    "lastBrainDir": "/Users/jbb/.gemini/antigravity/brain/1cf4876a-cbf5-4317-bc64-57604b92222a"
   },
   "activePlanTaskIds": []
 }

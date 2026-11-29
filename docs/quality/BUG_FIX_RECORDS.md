@@ -28,11 +28,11 @@
 | **`FEAT-154`** | Fix PLAN/CODE dispatch via Antigravity ConversationService and never lock READY ticket when dispatch fails — Clicking PLAN on a TO DO ticket failed osascript with -25211 (assistive access denied) yet still locked the ticket in READY. Dispatch via na | DONE | `scripts/backlog.mjs, templates/scripts/backlog.mjs, tests/cli-e2e.test.mjs` |
 | **`BUG-155`** | Fix auto-proceed hook promoting all sibling READY tickets in multi-ticket plans when a subset is already IN PROGRESS — When implementation_plan.md plans multiple tickets (e.g. FEAT-119..126 in SaigonSystems) and the user runs /backlog-start on a subset (FEAT- | DONE | `scripts/sync-memory-context.mjs, scripts/backlog.mjs` |
 | **`FEAT-155`** | Fix 94% runaway CPU burn in backlog.mjs serve caused by uncached full-disk transcript.jsonl scanning and git subprocesses on every 1.5s GET /api/backlog poll — GET /api/backlog (polled every 1.5s by backlog.html) synchronously called findTargetBrainDirs() TWICE per request (inside loadBacklog->selfH | DONE | `scripts/backlog.mjs, templates/scripts/backlog.mjs, tests/cli-e2e.test.mjs` |
+| **`FEAT-156`** | Enforce immutable non-intrusiveness rule: upgrade, fleet upgrade, and background sync hooks must never move, archive, overwrite, or scaffold project repository files — Recorded in backlog.json | DONE | `scripts/sync-living-docs.mjs, scripts/sync-memory-context.mjs, bricks/user-profile/platforms/web/themed-ui/UserProfileSettingsView.tsx` |
+| **`COMMIT-698f220`** | fix(backlog): eliminate 94% CPU burn in bridge serve via bounded transcript sampling, mtime caches, and visibility-aware polling (FEAT-155) — Git fix commit `698f220` | DONE | `git history` |
 | **`COMMIT-ea21d7a`** | fix(backlog): preserve completed plan IDs in activePlanTaskIds and block quiet auto-proceed after subset completion or in multi-ticket plans (BUG-155) — Git fix commit `ea21d7a` | DONE | `git history` |
 | **`COMMIT-9b3a411`** | fix(sync): trickle-up SaigonSystems fixes — guard partial multi-ticket auto-proceed (BUG-155) and verify NotebookLM MCP auth — Git fix commit `9b3a411` | DONE | `git history` |
 | **`COMMIT-8575a0d`** | fix(backlog): auto-unlock completed READY plans (FEAT-153) and same-conversation Swift AX dispatch (FEAT-154) — Git fix commit `8575a0d` | DONE | `git history` |
-| **`COMMIT-97b891c`** | fix(mcp-app): split global Fleet vs per-workspace --repo-root board plugin for 100% deterministic multi-project isolation — Git fix commit `97b891c` | DONE | `git history` |
-| **`COMMIT-1ccd2dc`** | fix(mcp-app): preserve unbound hostBound state for Switch Project button and auto-bind Side Pane in /start — Git fix commit `1ccd2dc` | DONE | `git history` |
 <!-- ag-section:bug-records:end -->
 
 ---

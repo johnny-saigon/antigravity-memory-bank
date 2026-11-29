@@ -2036,6 +2036,104 @@ describe('FEAT-111: Zero-Dependency E2E CLI Lifecycle (init, upgrade, sync, expo
     }
   });
 
+  test('3r. FEAT-156: immutable project repository non-intrusiveness rule (unit & E2E: upgrade and background sync never move root docs, archive docs, overwrite custom AGENTS.md, or scaffold living docs uninvited)', async () => {
+    const safeRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'ag-non-intrusive-e2e-'));
+    try {
+      execSync('git init', { cwd: safeRepo, stdio: 'ignore' });
+      execSync('git config user.email "qa@example.com"', { cwd: safeRepo, stdio: 'ignore' });
+      execSync('git config user.name "QA Bot"', { cwd: safeRepo, stdio: 'ignore' });
+
+      // 1. Seed a project with Memory Bank + custom root AGENTS.md, DESIGN_SYSTEM.md, and PROMPT_PLAYBOOK.md
+      fs.mkdirSync(path.join(safeRepo, 'memory-bank'), { recursive: true });
+      fs.mkdirSync(path.join(safeRepo, 'docs'), { recursive: true });
+      fs.mkdirSync(path.join(safeRepo, 'scripts'), { recursive: true });
+      fs.writeFileSync(
+        path.join(safeRepo, 'memory-bank', 'projectbrief.md'),
+        '# BleedingEdgeDesign — Brief\n- Custom design engineering brief.\n',
+        'utf8'
+      );
+      fs.writeFileSync(
+        path.join(safeRepo, 'docs', 'backlog.json'),
+        JSON.stringify({ project: 'BleedingEdgeDesign', updatedAt: new Date().toISOString(), tasks: [] }, null, 2),
+        'utf8'
+      );
+
+      const customAgentsMd = '# BleedingEdgeDesign — Custom Architectural Directives\n\n' +
+        Array.from({ length: 90 }, (_, idx) => `- Custom project mandate line ${idx + 1}: Do not overwrite.`).join('\n') + '\n';
+      const customDesignSystemMd = '# BleedingEdgeDesign — Design System\n\n- Root DESIGN_SYSTEM.md must stay at repository root.\n';
+      const customPromptPlaybookMd = '# BleedingEdgeDesign — Prompt Playbook\n\n- Root PROMPT_PLAYBOOK.md must stay at repository root.\n';
+      const customNestedDocMd = '# Custom Specs\n\n- Must never be moved to docs/archive/ during upgrade or background sync.\n';
+
+      fs.writeFileSync(path.join(safeRepo, 'AGENTS.md'), customAgentsMd, 'utf8');
+      fs.writeFileSync(path.join(safeRepo, 'DESIGN_SYSTEM.md'), customDesignSystemMd, 'utf8');
+      fs.writeFileSync(path.join(safeRepo, 'PROMPT_PLAYBOOK.md'), customPromptPlaybookMd, 'utf8');
+      fs.writeFileSync(path.join(safeRepo, 'docs', 'CUSTOM_SPEC.md'), customNestedDocMd, 'utf8');
+
+      execSync('git add -A && git commit -m "chore: initial project files"', { cwd: safeRepo, stdio: 'ignore' });
+
+      // 2. Unit assertion: synthesizeLivingDocs in passive (--quiet) mode does NOT scaffold docs/INDEX.md when absent and does NOT archive CUSTOM_SPEC.md
+      const { synthesizeLivingDocs } = await import(path.join(REPO_ROOT, 'scripts', 'sync-living-docs.mjs'));
+      const passiveRes = await synthesizeLivingDocs(safeRepo, { quiet: true, passiveOnly: true });
+      assert.equal(passiveRes.skippedPassive, true, 'FEAT-156: passive living-docs sync must skip scaffolding when docs/INDEX.md does not exist');
+      assert.equal(fs.existsSync(path.join(safeRepo, 'docs', 'INDEX.md')), false, 'FEAT-156: docs/INDEX.md must NOT be scaffolded uninvited');
+      assert.equal(fs.existsSync(path.join(safeRepo, 'docs', 'archive', 'CUSTOM_SPEC.md')), false, 'FEAT-156: docs/CUSTOM_SPEC.md must NOT be archived');
+
+      // 3. E2E assertion: cli.mjs upgrade must preserve custom AGENTS.md, DESIGN_SYSTEM.md, PROMPT_PLAYBOOK.md, and docs/CUSTOM_SPEC.md byte-for-byte in place
+      execFileSync(process.execPath, [CLI_PATH, 'upgrade', safeRepo, '-y', '--no-trickle-up'], {
+        cwd: safeRepo,
+        env: testEnv,
+        encoding: 'utf8'
+      });
+
+      assert.equal(
+        fs.readFileSync(path.join(safeRepo, 'AGENTS.md'), 'utf8'),
+        customAgentsMd,
+        'FEAT-156: custom project AGENTS.md must be 100% preserved byte-for-byte during upgrade'
+      );
+      assert.equal(
+        fs.existsSync(path.join(safeRepo, 'DESIGN_SYSTEM.md')),
+        true,
+        'FEAT-156: root DESIGN_SYSTEM.md must remain at root after upgrade'
+      );
+      assert.equal(
+        fs.readFileSync(path.join(safeRepo, 'DESIGN_SYSTEM.md'), 'utf8'),
+        customDesignSystemMd,
+        'FEAT-156: root DESIGN_SYSTEM.md content must be 100% untouched'
+      );
+      assert.equal(
+        fs.existsSync(path.join(safeRepo, 'PROMPT_PLAYBOOK.md')),
+        true,
+        'FEAT-156: root PROMPT_PLAYBOOK.md must remain at root after upgrade'
+      );
+      assert.equal(
+        fs.readFileSync(path.join(safeRepo, 'PROMPT_PLAYBOOK.md'), 'utf8'),
+        customPromptPlaybookMd,
+        'FEAT-156: root PROMPT_PLAYBOOK.md content must be 100% untouched'
+      );
+      assert.equal(
+        fs.existsSync(path.join(safeRepo, 'docs', 'archive', 'DESIGN_SYSTEM.md')),
+        false,
+        'FEAT-156: DESIGN_SYSTEM.md must NEVER be moved to docs/archive/'
+      );
+      assert.equal(
+        fs.existsSync(path.join(safeRepo, 'docs', 'archive', 'PROMPT_PLAYBOOK.md')),
+        false,
+        'FEAT-156: PROMPT_PLAYBOOK.md must NEVER be moved to docs/archive/'
+      );
+      assert.equal(
+        fs.existsSync(path.join(safeRepo, 'docs', 'CUSTOM_SPEC.md')),
+        true,
+        'FEAT-156: docs/CUSTOM_SPEC.md must remain in place and never be archived during upgrade'
+      );
+
+      // Verify Git staging index for tracked project files was NOT mutated by upgrade
+      const stagedDiff = execSync('git diff --cached --name-only', { cwd: safeRepo, encoding: 'utf8' }).trim();
+      assert.equal(stagedDiff, '', 'FEAT-156: upgrade without --commit must never stage changes into the project Git index');
+    } finally {
+      fs.rmSync(safeRepo, { recursive: true, force: true });
+    }
+  });
+
   test('4. export & uninstall: archives consolidated memory backup and cleanly removes Memory Bank files', () => {
     const exportOut = execFileSync(process.execPath, [CLI_PATH, 'export', tmpRepo], {
       cwd: tmpRepo,
