@@ -1922,6 +1922,120 @@ describe('FEAT-111: Zero-Dependency E2E CLI Lifecycle (init, upgrade, sync, expo
     }
   });
 
+  test('3q. FEAT-155: Zero-CPU GET /api/backlog polling cache, bounded transcript sampling, and visibility-aware client polling', async () => {
+    // 1. Unit/component checks
+    const backlogSrc = fs.readFileSync(path.join(REPO_ROOT, 'scripts', 'backlog.mjs'), 'utf8');
+    assert.match(backlogSrc, /function readBoundedFileSample\(filePath, maxBytes = 131072\)/, 'FEAT-155: must bound transcript reads to head+tail sample');
+    assert.match(backlogSrc, /BRAIN_TRANSCRIPT_MENTION_CACHE/, 'FEAT-155: must cache transcript workspace mentions by mtime+size');
+    assert.match(backlogSrc, /GIT_WORKTREE_CTX_CACHE/, 'FEAT-155: must cache detectGitWorktreeContext to avoid git subprocess storms');
+    assert.match(backlogSrc, /BRIDGE_BACKLOG_POLL_CACHE/, 'FEAT-155: must cache GET /api/backlog responses when mtimes are unchanged');
+    assert.match(backlogSrc, /if \(typeof document !== 'undefined' && document\.hidden\) return;/, 'FEAT-155: backlog.html must pause background polling when tab is hidden');
+
+    // 2. Integrated E2E benchmark & cache-invalidation flow with a large 5 MB transcript.jsonl
+    const http = await import('node:http');
+    const cpuRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-mb-cpu-e2e-'));
+    const cpuHome = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-mb-cpu-home-'));
+    const cpuEnv = { ...process.env, HOME: cpuHome, USERPROFILE: cpuHome, ANTIGRAVITY_NO_DAEMON: '1' };
+    const bridgePort = 4790 + Math.floor(Math.random() * 400);
+    let bridgeProc = null;
+
+    try {
+      execFileSync('git', ['init', '-b', 'main'], { cwd: cpuRepo, stdio: 'pipe' });
+      execFileSync('git', ['config', 'user.email', 'ci@test.local'], { cwd: cpuRepo, stdio: 'pipe' });
+      execFileSync('git', ['config', 'user.name', 'CI'], { cwd: cpuRepo, stdio: 'pipe' });
+      fs.writeFileSync(path.join(cpuRepo, 'package.json'), JSON.stringify({ name: 'cpu-test', version: '1.0.0' }, null, 2));
+      execFileSync('git', ['add', '.'], { cwd: cpuRepo, stdio: 'pipe' });
+      execFileSync('git', ['commit', '-m', 'chore: init cpu-test'], { cwd: cpuRepo, stdio: 'pipe' });
+
+      execFileSync(process.execPath, [CLI_PATH, 'init', cpuRepo, '-y', '--no-install-plugin'], {
+        cwd: cpuRepo,
+        env: cpuEnv,
+        stdio: 'pipe'
+      });
+
+      const cBacklog = path.join(cpuRepo, 'scripts', 'backlog.mjs');
+      execFileSync(process.execPath, [cBacklog, 'add', 'Zero CPU Poll Task', '--id', 'FEAT-960'], {
+        cwd: cpuRepo,
+        env: cpuEnv,
+        stdio: 'pipe'
+      });
+
+      // Create 3 synthetic brain dirs with 5 MB total transcript.jsonl data
+      for (let b = 0; b < 3; b++) {
+        const logDir = path.join(cpuHome, '.gemini', 'antigravity', 'brain', `conv-heavy-${b}`, '.system_generated', 'logs');
+        fs.mkdirSync(logDir, { recursive: true });
+        const line = JSON.stringify({ step: b, cwd: cpuRepo, msg: 'x'.repeat(1024) }) + '\n';
+        fs.writeFileSync(path.join(logDir, 'transcript.jsonl'), line.repeat(1600), 'utf8');
+      }
+
+      bridgeProc = spawn(process.execPath, [cBacklog, 'serve', '--port', String(bridgePort)], {
+        cwd: cpuRepo,
+        env: cpuEnv,
+        stdio: 'ignore'
+      });
+
+      for (let i = 0; i < 30; i++) {
+        const ok = await new Promise((resolve) => {
+          http.get(`http://127.0.0.1:${bridgePort}/api/health`, (r) => resolve(r.statusCode === 200)).on('error', () => resolve(false));
+        });
+        if (ok) break;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+
+      const getBacklog = () =>
+        new Promise((resolve, reject) => {
+          http.get(`http://127.0.0.1:${bridgePort}/api/backlog?repoRoot=${encodeURIComponent(cpuRepo)}`, (res) => {
+            let raw = '';
+            res.on('data', (c) => { raw += c; });
+            res.on('end', () => resolve(JSON.parse(raw || '{}')));
+          }).on('error', reject);
+        });
+
+      // Warm-up poll 1
+      const first = await getBacklog();
+      assert.equal(first.ok, true);
+      assert.equal(first.tasks.find((t) => t.id === 'FEAT-960')?.status, 'todo');
+
+      // 20 rapid polls must hit the in-memory mtime cache and complete in < 500ms total
+      const t0 = Date.now();
+      for (let i = 0; i < 20; i++) {
+        const res = await getBacklog();
+        assert.equal(res.ok, true);
+      }
+      const elapsedMs = Date.now() - t0;
+      assert.ok(elapsedMs < 500, `FEAT-155: 20 rapid GET /api/backlog polls took ${elapsedMs}ms (expected < 500ms with cache)`);
+
+      // Mutating via POST /api/status must invalidate cache immediately on the very next GET /api/backlog
+      await new Promise((resolve, reject) => {
+        const body = JSON.stringify({ repoRoot: cpuRepo, id: 'FEAT-960', status: 'in_progress' });
+        const req = http.request(
+          {
+            hostname: '127.0.0.1',
+            port: bridgePort,
+            path: '/api/status',
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) }
+          },
+          (res) => { res.resume(); res.on('end', resolve); }
+        );
+        req.on('error', reject);
+        req.write(body);
+        req.end();
+      });
+
+      const afterMutation = await getBacklog();
+      assert.equal(
+        afterMutation.tasks.find((t) => t.id === 'FEAT-960')?.status,
+        'in_progress',
+        'FEAT-155: POST mutation must immediately invalidate GET /api/backlog poll cache'
+      );
+    } finally {
+      if (bridgeProc) { try { bridgeProc.kill('SIGTERM'); } catch {} }
+      fs.rmSync(cpuRepo, { recursive: true, force: true });
+      fs.rmSync(cpuHome, { recursive: true, force: true });
+    }
+  });
+
   test('4. export & uninstall: archives consolidated memory backup and cleanly removes Memory Bank files', () => {
     const exportOut = execFileSync(process.execPath, [CLI_PATH, 'export', tmpRepo], {
       cwd: tmpRepo,

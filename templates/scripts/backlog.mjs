@@ -40,15 +40,60 @@ function getDisplayProjectName(data, rootDir = REPO_ROOT) {
   return fallback.replace(/[-_]/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
 }
 
+const GIT_WORKTREE_CTX_CACHE = new Map();
+const BRAIN_TRANSCRIPT_MENTION_CACHE = new Map();
+const BRAIN_HTML_OWNER_CACHE = new Map();
+const BRAIN_TARGET_DIRS_CACHE = new Map();
+const BRIDGE_BACKLOG_POLL_CACHE = new Map();
+
+function readBoundedFileSample(filePath, maxBytes = 131072) {
+  try {
+    const st = fs.statSync(filePath);
+    if (st.size <= maxBytes) {
+      return fs.readFileSync(filePath, 'utf8');
+    }
+    const half = Math.floor(maxBytes / 2);
+    const fd = fs.openSync(filePath, 'r');
+    try {
+      const headBuf = Buffer.alloc(half);
+      const tailBuf = Buffer.alloc(half);
+      const headRead = fs.readSync(fd, headBuf, 0, half, 0);
+      const tailRead = fs.readSync(fd, tailBuf, 0, half, Math.max(0, st.size - half));
+      return headBuf.subarray(0, headRead).toString('utf8') + '\n' + tailBuf.subarray(0, tailRead).toString('utf8');
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return '';
+  }
+}
+
 /**
  * Detect active Git branch & linked Worktree context (FEAT-137)
  * Enables strict branch/worktree backlog isolation so each worktree shows ONLY tickets run in its branch.
+ * Cached by (.git/HEAD mtime + 5s TTL) so 1.5s/2.5s bridge polling never spawns git subprocess storms (FEAT-155).
  */
 function detectGitWorktreeContext(rootDir = REPO_ROOT) {
+  const resolvedRoot = path.resolve(rootDir);
+  const now = Date.now();
+  let headMtime = 0;
+  try {
+    const dotGitPath = path.join(resolvedRoot, '.git');
+    if (fs.existsSync(dotGitPath)) {
+      const st = fs.statSync(dotGitPath);
+      const headPath = st.isDirectory() ? path.join(dotGitPath, 'HEAD') : dotGitPath;
+      if (fs.existsSync(headPath)) headMtime = fs.statSync(headPath).mtimeMs;
+    }
+  } catch {}
+  const cached = GIT_WORKTREE_CTX_CACHE.get(resolvedRoot);
+  if (cached && cached.headMtime === headMtime && (now - cached.at) < 5000) {
+    return cached.ctx;
+  }
+
   const ctx = {
     branch: 'main',
     isLinkedWorktree: false,
-    worktreeName: path.basename(path.resolve(rootDir)),
+    worktreeName: path.basename(resolvedRoot),
     hasGit: false,
     worktrees: []
   };
@@ -106,6 +151,7 @@ function detectGitWorktreeContext(rootDir = REPO_ROOT) {
       if (gDir !== cDir) ctx.isLinkedWorktree = true;
     }
   } catch {}
+  GIT_WORKTREE_CTX_CACHE.set(resolvedRoot, { headMtime, at: now, ctx });
   return ctx;
 }
 
@@ -824,8 +870,17 @@ function findTargetBrainDirs(data, rootDir = REPO_ROOT) {
   if (!fs.existsSync(brainBase)) return fallbackDirs;
 
   try {
-    const entries = fs.readdirSync(brainBase, { withFileTypes: true });
     const resolvedRoot = path.resolve(rootDir);
+    const cacheKey = `${homeDir}::${resolvedRoot}`;
+    const now = Date.now();
+    let brainBaseMtime = 0;
+    try { brainBaseMtime = fs.statSync(brainBase).mtimeMs; } catch {}
+    const cachedDirs = BRAIN_TARGET_DIRS_CACHE.get(cacheKey);
+    if (cachedDirs && cachedDirs.brainBaseMtime === brainBaseMtime && (now - cachedDirs.at) < 2500) {
+      return cachedDirs.dirs;
+    }
+
+    const entries = fs.readdirSync(brainBase, { withFileTypes: true });
     const displayProject = getDisplayProjectName(data, resolvedRoot);
     const projectSlug = (data && data.project) || path.basename(resolvedRoot).toLowerCase().replace(/[^a-z0-9]/g, '_');
     const escapedHome = homeDir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -843,7 +898,6 @@ function findTargetBrainDirs(data, rootDir = REPO_ROOT) {
     } catch {}
 
     const candidates = [];
-    const now = Date.now();
 
     for (const entry of entries) {
       if (!entry.isDirectory() || entry.name.startsWith('.') || entry.name === 'tempmediaStorage') continue;
@@ -852,40 +906,63 @@ function findTargetBrainDirs(data, rootDir = REPO_ROOT) {
       const existingBacklogHtml = path.join(dirPath, 'backlog.html');
 
       let mtime = 0;
+      let tSize = 0;
+      const hasTranscript = fs.existsSync(transcriptPath);
       try {
-        const stat = fs.statSync(fs.existsSync(transcriptPath) ? transcriptPath : dirPath);
+        const stat = fs.statSync(hasTranscript ? transcriptPath : dirPath);
         mtime = stat.mtimeMs;
+        tSize = stat.size || 0;
       } catch {}
 
       let myCount = 0;
       let maxOther = 0;
-      if (fs.existsSync(transcriptPath)) {
+      if (hasTranscript) {
         try {
-          const fullText = fs.readFileSync(transcriptPath, 'utf8');
-          myCount = countWorkspaceMentions(fullText, resolvedRoot);
-
-          for (const sibPath of siblingDirs) {
-            const sibCount = countWorkspaceMentions(fullText, sibPath);
-            if (sibCount > maxOther) maxOther = sibCount;
-          }
-
-          if (homeProjRegex) {
-            const otherCounts = {};
-            let m;
-            homeProjRegex.lastIndex = 0;
-            while ((m = homeProjRegex.exec(fullText)) !== null) {
-              const candidatePath = path.resolve(m[0]);
-              if (
-                candidatePath !== resolvedRoot &&
-                !resolvedRoot.startsWith(candidatePath + path.sep) &&
-                !candidatePath.startsWith(resolvedRoot + path.sep) &&
-                fs.existsSync(candidatePath)
-              ) {
-                otherCounts[candidatePath] = (otherCounts[candidatePath] || 0) + 1;
+          const cachedT = BRAIN_TRANSCRIPT_MENTION_CACHE.get(transcriptPath);
+          let pathCounts = null;
+          if (cachedT && cachedT.mtime === mtime && cachedT.size === tSize) {
+            pathCounts = cachedT.pathCounts;
+          } else {
+            pathCounts = new Map();
+            const sampleText = readBoundedFileSample(transcriptPath, 131072);
+            pathCounts.set(resolvedRoot, countWorkspaceMentions(sampleText, resolvedRoot));
+            for (const sibPath of siblingDirs) {
+              const sc = countWorkspaceMentions(sampleText, sibPath);
+              if (sc > 0) pathCounts.set(sibPath, sc);
+            }
+            if (homeProjRegex) {
+              let m;
+              homeProjRegex.lastIndex = 0;
+              while ((m = homeProjRegex.exec(sampleText)) !== null) {
+                const candidatePath = path.resolve(m[0]);
+                if (!pathCounts.has(candidatePath)) {
+                  if (fs.existsSync(candidatePath)) {
+                    pathCounts.set(candidatePath, 1);
+                  } else {
+                    pathCounts.set(candidatePath, -1);
+                  }
+                } else {
+                  const prev = pathCounts.get(candidatePath);
+                  if (prev > 0) pathCounts.set(candidatePath, prev + 1);
+                }
               }
             }
-            for (const c of Object.values(otherCounts)) {
-              if (c > maxOther) maxOther = c;
+            BRAIN_TRANSCRIPT_MENTION_CACHE.set(transcriptPath, { mtime, size: tSize, pathCounts });
+          }
+
+          myCount = pathCounts.has(resolvedRoot)
+            ? Math.max(0, pathCounts.get(resolvedRoot))
+            : countWorkspaceMentions(readBoundedFileSample(transcriptPath, 131072), resolvedRoot);
+          pathCounts.set(resolvedRoot, myCount);
+
+          for (const [candPath, cnt] of pathCounts.entries()) {
+            if (
+              cnt > 0 &&
+              candPath !== resolvedRoot &&
+              !resolvedRoot.startsWith(candPath + path.sep) &&
+              !candPath.startsWith(resolvedRoot + path.sep)
+            ) {
+              if (cnt > maxOther) maxOther = cnt;
             }
           }
         } catch {}
@@ -895,28 +972,41 @@ function findTargetBrainDirs(data, rootDir = REPO_ROOT) {
       let ownedByOther = false;
       if (fs.existsSync(existingBacklogHtml)) {
         try {
-          const htmlText = fs.readFileSync(existingBacklogHtml, 'utf8');
-          const repoRootTag = `"repoRoot":${JSON.stringify(resolvedRoot)}`;
-          if (htmlText.includes(repoRootTag)) {
-            ownsExisting = true;
+          const hStat = fs.statSync(existingBacklogHtml);
+          const cachedH = BRAIN_HTML_OWNER_CACHE.get(existingBacklogHtml);
+          let recordedRoot = null;
+          let htmlSample = '';
+          if (cachedH && cachedH.mtime === hStat.mtimeMs && cachedH.size === hStat.size) {
+            recordedRoot = cachedH.recordedRoot;
+            htmlSample = cachedH.htmlSample;
           } else {
-            const rrMatch = htmlText.match(/"repoRoot":("(?:[^"\\]|\\.)*")/);
+            const sample = fs.readFileSync(existingBacklogHtml, 'utf8');
+            htmlSample = sample.slice(0, 4000);
+            const rrMatch = sample.match(/"repoRoot":("(?:[^"\\]|\\.)*")/);
             if (rrMatch) {
-              const recordedRoot = JSON.parse(rrMatch[1]);
-              if (fs.existsSync(recordedRoot)) {
-                ownedByOther = true;
-              }
-            } else {
-              const htmlSample = htmlText.slice(0, 4000);
-              if (
-                htmlSample.includes(`<title>${displayProject} Backlog`) ||
-                htmlSample.includes(`"project":"${projectSlug}"`)
-              ) {
-                ownsExisting = true;
-              } else if (htmlSample.includes('Backlog & Sprint Board</title>')) {
-                ownedByOther = true;
-              }
+              try { recordedRoot = path.resolve(JSON.parse(rrMatch[1])); } catch {}
             }
+            BRAIN_HTML_OWNER_CACHE.set(existingBacklogHtml, {
+              mtime: hStat.mtimeMs,
+              size: hStat.size,
+              recordedRoot,
+              htmlSample
+            });
+          }
+
+          if (recordedRoot) {
+            if (recordedRoot === resolvedRoot) {
+              ownsExisting = true;
+            } else if (fs.existsSync(recordedRoot)) {
+              ownedByOther = true;
+            }
+          } else if (
+            htmlSample.includes(`<title>${displayProject} Backlog`) ||
+            htmlSample.includes(`"project":"${projectSlug}"`)
+          ) {
+            ownsExisting = true;
+          } else if (htmlSample.includes('Backlog & Sprint Board</title>')) {
+            ownedByOther = true;
           }
         } catch {}
       }
@@ -941,19 +1031,24 @@ function findTargetBrainDirs(data, rootDir = REPO_ROOT) {
       return b.mtime - a.mtime;
     });
 
+    const rememberResult = (dirs) => {
+      BRAIN_TARGET_DIRS_CACHE.set(cacheKey, { brainBaseMtime, at: now, dirs });
+      return dirs;
+    };
+
     const matchedDirs = candidates.filter(c => c.matched).map(c => c.dirPath);
     if (matchedDirs.length > 0) {
-      return matchedDirs;
+      return rememberResult(matchedDirs);
     }
 
     // Never hijack a brain directory owned or dominated by another existing repository!
     const withMentions = candidates.find(c => c.myCount > 0 && !c.ownedByOther && c.myCount >= c.maxOther);
-    if (withMentions) return [withMentions.dirPath];
+    if (withMentions) return rememberResult([withMentions.dirPath]);
 
     const unownedRecent = candidates.find(c => !c.ownsExisting && !c.ownedByOther && c.maxOther === 0);
-    if (unownedRecent) return [unownedRecent.dirPath];
+    if (unownedRecent) return rememberResult([unownedRecent.dirPath]);
 
-    return fallbackDirs;
+    return rememberResult(fallbackDirs);
   } catch {
     return fallbackDirs;
   }
@@ -1477,6 +1572,7 @@ function loadBacklog(rootDir = REPO_ROOT, opts = {}) {
 // Save backlog JSON
 function saveBacklog(data, rootDir = REPO_ROOT) {
   const jsonPath = path.join(rootDir, 'docs', 'backlog.json');
+  BRIDGE_BACKLOG_POLL_CACHE.delete(path.resolve(rootDir));
   selfHealPlanTicketsIntoBacklog(data, rootDir);
   if (Array.isArray(data.tasks)) {
     for (const t of data.tasks) {
@@ -5495,11 +5591,19 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
       }
     }
 
-    // Initial render + local bridge probe + fast live auto-sync every 1.5s and on window focus (FEAT-140)
+    // Initial render + local bridge probe + visibility-aware live auto-sync (FEAT-140 / FEAT-155 zero-idle-CPU)
     renderBoard();
     probeBridge();
     syncLiveBacklogFromBridge(false);
-    setInterval(() => syncLiveBacklogFromBridge(false), 1500);
+    setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      syncLiveBacklogFromBridge(false);
+    }, 2500);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) syncLiveBacklogFromBridge(false);
+      });
+    }
     window.addEventListener('focus', () => syncLiveBacklogFromBridge(false));
   </script>
 </body>
@@ -6202,7 +6306,7 @@ function writeReviewPaneArtifacts(data, rootDir = REPO_ROOT, forceOverwriteBrain
   }
 }
 
-const BRIDGE_VERSION = '1.9.5';
+const BRIDGE_VERSION = '1.9.6';
 
 function registerBridgeAntigravityContext() {
   if (!process.env.ANTIGRAVITY_LS_ADDRESS || !process.env.ANTIGRAVITY_CSRF_TOKEN) return;
@@ -6715,7 +6819,31 @@ function startBridgeServer(port = DEFAULT_PORT) {
 
     if (req.method === 'GET' && url.pathname === '/api/backlog') {
       const targetRoot = resolveSafeRepoRoot(url.searchParams.get('repoRoot'));
-      const data = loadBacklog(targetRoot);
+      const absTarget = path.resolve(targetRoot);
+      const jsonPath = path.join(absTarget, 'docs', 'backlog.json');
+      const wsPlanPath = path.join(absTarget, 'docs', 'planning', 'implementation_plan.md');
+      let jsonMtime = 0;
+      let planMtime = 0;
+      try { if (fs.existsSync(jsonPath)) jsonMtime = fs.statSync(jsonPath).mtimeMs; } catch {}
+      try { if (fs.existsSync(wsPlanPath)) planMtime = fs.statSync(wsPlanPath).mtimeMs; } catch {}
+      const now = Date.now();
+      const cachedPoll = BRIDGE_BACKLOG_POLL_CACHE.get(absTarget);
+      if (
+        cachedPoll &&
+        cachedPoll.jsonMtime === jsonMtime &&
+        cachedPoll.planMtime === planMtime &&
+        (now - cachedPoll.at) < 2500
+      ) {
+        sendJson(res, 200, cachedPoll.payload);
+        return;
+      }
+      const skipSelfHeal = Boolean(
+        cachedPoll &&
+        cachedPoll.jsonMtime === jsonMtime &&
+        cachedPoll.planMtime === planMtime &&
+        (now - cachedPoll.lastSelfHealAt) < 10000
+      );
+      const data = loadBacklog(targetRoot, { skipSelfHeal });
       const gitContext = detectGitWorktreeContext(targetRoot);
       const planData = loadActiveImplementationPlanData(targetRoot, data);
       const enrichedTasks = (data.tasks || []).map(t => {
@@ -6725,7 +6853,15 @@ function startBridgeServer(port = DEFAULT_PORT) {
         const extractedPlanSection = planData.perTicketSections[idKey] || (isActivePlan ? planData.fullMd : '');
         return extractedPlanSection ? { ...t, extractedPlanSection } : t;
       });
-      sendJson(res, 200, { ok: true, repoRoot: targetRoot, gitContext, implementationPlanMd: planData.fullMd || '', ...data, tasks: enrichedTasks });
+      const payload = { ok: true, repoRoot: targetRoot, gitContext, implementationPlanMd: planData.fullMd || '', ...data, tasks: enrichedTasks };
+      BRIDGE_BACKLOG_POLL_CACHE.set(absTarget, {
+        jsonMtime,
+        planMtime,
+        at: now,
+        lastSelfHealAt: skipSelfHeal ? cachedPoll.lastSelfHealAt : now,
+        payload
+      });
+      sendJson(res, 200, payload);
       return;
     }
 

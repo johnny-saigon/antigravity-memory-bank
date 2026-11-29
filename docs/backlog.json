@@ -1,6 +1,6 @@
 {
   "version": "1.0.0",
-  "lastUpdated": "2026-11-27T19:05:51.556Z",
+  "lastUpdated": "2026-11-29T15:53:19.320Z",
   "project": "antigravity-memory-bank",
   "tasks": [
     {
@@ -3653,6 +3653,59 @@
           "status": "done",
           "activity": null,
           "at": "2026-11-27T15:08:51.323Z"
+        }
+      ]
+    },
+    {
+      "id": "FEAT-155",
+      "type": "bug",
+      "title": "Fix 94% runaway CPU burn in backlog.mjs serve caused by uncached full-disk transcript.jsonl scanning and git subprocesses on every 1.5s GET /api/backlog poll",
+      "status": "done",
+      "priority": "high",
+      "components": [
+        "scripts/backlog.mjs",
+        "templates/scripts/backlog.mjs",
+        "tests/cli-e2e.test.mjs"
+      ],
+      "attachments": [],
+      "description": "GET /api/backlog (polled every 1.5s by backlog.html) synchronously called findTargetBrainDirs() TWICE per request (inside loadBacklog->selfHealPlanTicketsIntoBacklog and loadActiveImplementationPlanData), reading every brain directory's full multi-megabyte transcript.jsonl from disk, running global regex + fs.existsSync loops, and spawning 3 synchronous git subprocesses in detectGitWorktreeContext() on every poll.",
+      "spec": "GET /api/backlog (polled every 1.5s by backlog.html) synchronously called findTargetBrainDirs() TWICE per request (inside loadBacklog->selfHealPlanTicketsIntoBacklog and loadActiveImplementationPlanData), reading every brain directory's full multi-megabyte transcript.jsonl from disk, running global regex + fs.existsSync loops, and spawning 3 synchronous git subprocesses in detectGitWorktreeContext() on every poll.",
+      "acceptanceCriteria": [
+        "Implement and verify Fix 94% runaway CPU burn in backlog.mjs serve caused by uncached full-disk transcript.jsonl scanning and git subprocesses on every 1.5s GET /api/backlog poll across scripts/backlog.mjs, templates/scripts/backlog.mjs, tests/cli-e2e.test.mjs",
+        "Add both a non-regression unit/component test and an E2E test verifying the fix"
+      ],
+      "annotations": {
+        "annotatedAt": "2026-11-29T15:49:20.042Z",
+        "complexityTier": "tier3_two_stage_plan",
+        "recommendedPlanModel": "Gemini 4 Argon (High) / Gemini 4 Carbon (High)",
+        "recommendedCodeModel": "Gemini 4 Neon (Medium) / Claude Sonnet 5.5 (Medium)",
+        "estimatedSavings": "55%–80% via Two-Stage Split Routing (Plan -> READY -> Code)"
+      },
+      "actionItems": [
+        {
+          "id": "FEAT-155-ACT-1",
+          "text": "Implement and verify Fix 94% runaway CPU burn in backlog.mjs serve caused by uncached full-disk transcript.jsonl scanning and git subprocesses on every 1.5s GET /api/backlog poll across scripts/backlog.mjs, templates/scripts/backlog.mjs, tests/cli-e2e.test.mjs",
+          "owner": "antigravity",
+          "done": true
+        },
+        {
+          "id": "FEAT-155-ACT-2",
+          "text": "Add both a non-regression unit/component test and an E2E test verifying the fix",
+          "owner": "antigravity",
+          "done": true
+        }
+      ],
+      "branch": "main",
+      "worktree": "antigravity-memory-bank",
+      "activeBranches": [
+        "main"
+      ],
+      "completedAt": "2026-11-29T15:53:18.924Z",
+      "stateHistory": [
+        {
+          "status": "done",
+          "activity": null,
+          "at": "2026-11-29T15:53:18.924Z"
         }
       ]
     }

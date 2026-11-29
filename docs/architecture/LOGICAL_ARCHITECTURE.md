@@ -34,7 +34,6 @@ flowchart LR
 <!-- ag-section:logical-features:start -->
 | Feature ID | Capability / Title | Status | Target Components |
 | :--- | :--- | :--- | :--- |
-| **`FEAT-144`** | AGY-Correlated Branding & Native Record Audio Vector Icon in TO DO Idea Modal & Kanban UI | 🟢 DONE | `bricks/user-profile/platforms/ios/headless/NativeSocialOAuthCoordinator.swift`, `bricks/user-profile/platforms/web/themed-ui/AvatarCropUploadModal.tsx`, `docs/archive/BUG_FIX_RECORDS.md` |
 | **`FEAT-145`** | Universal Opened-Ticket PLAN NOW & CODE NOW Modal Actions, High-Effort Execution Badge & 100% Fleet/Brain Sync | 🟢 DONE | `scripts/sync-living-docs.mjs`, `scripts/sync-memory-context.mjs`, `bricks/user-profile/platforms/web/themed-ui/AvatarCropUploadModal.tsx` |
 | **`FEAT-146`** | Multi-Ticket Selection on TO DO & READY Columns with Google Orchestrator Simultaneous Batch Plan/Code Execution | 🟢 DONE | `bricks/user-profile/core/oauth/google.verifier.ts` |
 | **`FEAT-147`** | Consistent Child Ticket Creation & Naming (FEAT-xxx-ACT-1) for Planned Parent Tickets | 🟢 DONE | — |
@@ -54,6 +53,7 @@ flowchart LR
 | **`FEAT-152`** | Fix wrong workspace displayed in Memory Bank Side Pane (fleet upgrade backlog.html mtime clobber) | 🟢 DONE | `mcp/src/server.mjs`, `mcp/src/ui/app.ts`, `mcp/src/ui/types.ts` |
 | **`FEAT-153`** | Fix ticket staying locked in READY column after planning completes | 🟢 DONE | `scripts/backlog.mjs`, `templates/scripts/backlog.mjs`, `scripts/sync-memory-context.mjs` |
 | **`FEAT-154`** | Fix PLAN/CODE dispatch via Antigravity ConversationService and never lock READY ticket when dispatch fails | 🟢 DONE | `scripts/backlog.mjs`, `templates/scripts/backlog.mjs`, `tests/cli-e2e.test.mjs` |
+| **`FEAT-155`** | Fix 94% runaway CPU burn in backlog.mjs serve caused by uncached full-disk transcript.jsonl scanning and git subprocesses on every 1.5s GET /api/backlog poll | 🟢 DONE | `scripts/backlog.mjs`, `templates/scripts/backlog.mjs`, `tests/cli-e2e.test.mjs` |
 <!-- ag-section:logical-features:end -->
 
 ---

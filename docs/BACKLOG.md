@@ -879,6 +879,19 @@ This board tracks active development tickets, feature backlogs, architecture ini
 
 ---
 
+### FEAT-155: Fix 94% runaway CPU burn in backlog.mjs serve caused by uncached full-disk transcript.jsonl scanning and git subprocesses on every 1.5s GET /api/backlog poll
+- **Status:** Completed (`DONE`)
+- **Priority:** High
+- **Components:** `scripts/backlog.mjs`, `templates/scripts/backlog.mjs`, `tests/cli-e2e.test.mjs`
+- **Description:** GET /api/backlog (polled every 1.5s by backlog.html) synchronously called findTargetBrainDirs() TWICE per request (inside loadBacklog->selfHealPlanTicketsIntoBacklog and loadActiveImplementationPlanData), reading every brain directory's full multi-megabyte transcript.jsonl from disk, running global regex + fs.existsSync loops, and spawning 3 synchronous git subprocesses in detectGitWorktreeContext() on every poll.
+- **Technical Specification:**
+  GET /api/backlog (polled every 1.5s by backlog.html) synchronously called findTargetBrainDirs() TWICE per request (inside loadBacklog->selfHealPlanTicketsIntoBacklog and loadActiveImplementationPlanData), reading every brain directory's full multi-megabyte transcript.jsonl from disk, running global regex + fs.existsSync loops, and spawning 3 synchronous git subprocesses in detectGitWorktreeContext() on every poll.
+- **Acceptance Criteria:**
+  - [x] Implement and verify Fix 94% runaway CPU burn in backlog.mjs serve caused by uncached full-disk transcript.jsonl scanning and git subprocesses on every 1.5s GET /api/backlog poll across scripts/backlog.mjs, templates/scripts/backlog.mjs, tests/cli-e2e.test.mjs
+  - [x] Add both a non-regression unit/component test and an E2E test verifying the fix
+
+---
+
 ## 2. Active Quality Assurance & Release Validation
 
 ### FEAT-111: Automated Zero-Dependency E2E CLI Test Suite (init, upgrade, sync, export, uninstall)
