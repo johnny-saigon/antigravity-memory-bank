@@ -34,13 +34,13 @@ describe('FEAT-112: Upstream Template Byte-Parity Verification', () => {
     );
   });
 
-  test('skills/backlog-start/SKILL.md and .agents/skills/backlog-start/SKILL.md are byte-identical', () => {
-    const srcBuf = fs.readFileSync(path.join(REPO_ROOT, 'skills', 'backlog-start', 'SKILL.md'));
-    const agentBuf = fs.readFileSync(path.join(REPO_ROOT, '.agents', 'skills', 'backlog-start', 'SKILL.md'));
+  test('skills/msprint/SKILL.md and .agents/skills/msprint/SKILL.md are byte-identical', () => {
+    const srcBuf = fs.readFileSync(path.join(REPO_ROOT, 'skills', 'msprint', 'SKILL.md'));
+    const agentBuf = fs.readFileSync(path.join(REPO_ROOT, '.agents', 'skills', 'msprint', 'SKILL.md'));
     assert.equal(
       Buffer.compare(srcBuf, agentBuf),
       0,
-      'skills/backlog-start/SKILL.md and .agents/skills/backlog-start/SKILL.md must be byte-identical'
+      'skills/msprint/SKILL.md and .agents/skills/msprint/SKILL.md must be byte-identical'
     );
   });
 
@@ -298,17 +298,17 @@ describe('FEAT-111: Zero-Dependency E2E CLI Lifecycle (init, upgrade, sync, expo
     assert.match(brickGuideContent, /Tier C — Host Brand Adapter/);
     assert.match(brickGuideContent, /Bonus: How to Plug in a Brand New UX\/UI Redesign Later/);
 
-    // Verify skills & lifecycle hooks installed (including /context, /clear, /effort, /credits, /usage)
+    // Verify all 11 standalone m* skills & lifecycle hooks installed
     assert.equal(fs.existsSync(path.join(tmpRepo, '.agents', 'hooks.json')), true);
-    for (const sk of ['start', 'update-memory', 'backlog-start', 'backlog-plan', 'context', 'clear', 'effort', 'credits', 'usage']) {
+    for (const sk of ['minit', 'mstart', 'msync', 'mclear', 'mcontext', 'mbacklog', 'mplan', 'msprint', 'mdocs', 'morganize', 'mbrick']) {
       assert.equal(fs.existsSync(path.join(tmpRepo, '.agents', 'skills', sk, 'SKILL.md')), true, `Expected .agents/skills/${sk}/SKILL.md to exist`);
     }
 
     // Verify CLI flags for --context, --credits, --usage, --effort, --clear work deterministically
     const ctxOut = execFileSync(process.execPath, [path.join(tmpRepo, 'scripts', 'lint-memory.mjs'), '--context'], { cwd: tmpRepo, env: testEnv, encoding: 'utf8' });
-    assert.match(ctxOut, /Antigravity Active Context & Rule Discovery Inspector/);
+    assert.match(ctxOut, /Memory Bank Active Context & Rule Discovery Inspector/);
     const credOut = execFileSync(process.execPath, [path.join(tmpRepo, 'scripts', 'lint-memory.mjs'), '--credits'], { cwd: tmpRepo, env: testEnv, encoding: 'utf8' });
-    assert.match(credOut, /Antigravity Credit Drain & Overage Protection Audit/);
+    assert.match(credOut, /Memory Bank Credit Drain & Token Protection Audit/);
     const effOut = execFileSync(process.execPath, [path.join(tmpRepo, 'scripts', 'lint-memory.mjs'), '--effort', 'low'], { cwd: tmpRepo, env: testEnv, encoding: 'utf8' });
     assert.match(effOut, /Reasoning Effort Profile Set: LOW/);
 
@@ -612,9 +612,9 @@ describe('FEAT-111: Zero-Dependency E2E CLI Lifecycle (init, upgrade, sync, expo
 
     assert.equal(fs.existsSync(path.join(tmpRepo, 'memory-bank')), false, 'memory-bank/ should be removed on uninstall');
     assert.equal(
-      fs.existsSync(path.join(tmpRepo, '.agents', 'skills', 'start')),
+      fs.existsSync(path.join(tmpRepo, '.agents', 'skills', 'mstart')),
       false,
-      '.agents/skills/start should be removed on uninstall'
+      '.agents/skills/mstart should be removed on uninstall'
     );
     assert.equal(
       fs.existsSync(path.join(tmpRepo, 'scripts', 'lint-memory.mjs')),
@@ -626,5 +626,307 @@ describe('FEAT-111: Zero-Dependency E2E CLI Lifecycle (init, upgrade, sync, expo
       true,
       'memory-backups/ archive must remain preserved after uninstall'
     );
+  });
+});
+
+function copyDirRecursiveSync(src, dest) {
+  fs.mkdirSync(dest, { recursive: true });
+  for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
+    const srcP = path.join(src, entry.name);
+    const destP = path.join(dest, entry.name);
+    if (entry.isDirectory()) copyDirRecursiveSync(srcP, destP);
+    else if (entry.isFile()) fs.copyFileSync(srcP, destP);
+  }
+}
+
+describe('FEAT-125: Agensi.io Standalone Cross-Agent Skills & Single-Skill Isolation', () => {
+  const EXPECTED_SKILLS = ['minit', 'mstart', 'msync', 'mclear', 'mcontext', 'mbacklog', 'mplan', 'msprint', 'mdocs', 'morganize', 'mbrick'];
+
+  test('1. All 11 skills satisfy agentskills.io YAML spec and marketplace.json / plugin.json registration', () => {
+    const mp = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, '.claude-plugin', 'marketplace.json'), 'utf8'));
+    const claudePlugin = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, '.claude-plugin', 'plugin.json'), 'utf8'));
+    const rootPlugin = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'plugin.json'), 'utf8'));
+
+    const mpSkills = new Set((mp.plugins || []).flatMap((p) => p.skills || []));
+    for (const sk of EXPECTED_SKILLS) {
+      const skMdPath = path.join(REPO_ROOT, 'skills', sk, 'SKILL.md');
+      assert.equal(fs.existsSync(skMdPath), true, `Missing skills/${sk}/SKILL.md`);
+      const content = fs.readFileSync(skMdPath, 'utf8');
+      assert.match(content, new RegExp(`^---\\nname: ${sk}\\ndescription: .+\\nlicense: MIT\\ncompatibility: .+\\nmetadata:`, 'm'));
+      assert.equal(mpSkills.has(`./skills/${sk}`), true, `marketplace.json must list ./skills/${sk}`);
+      assert.equal(claudePlugin.skills.includes(`../skills/${sk}`), true, `.claude-plugin/plugin.json must list ../skills/${sk}`);
+      assert.equal(rootPlugin.suggestedPrompts.includes(`/${sk}`), true, `plugin.json must suggest /${sk}`);
+    }
+  });
+
+  test('2. Individual skills (minit, mstart, msync, mclear, mcontext, mbacklog, mplan, msprint, mdocs, morganize, mbrick) run 100% standalone inside Claude/Cursor/Copilot workspaces', () => {
+    const isoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-agensi-iso-'));
+    const isoHome = path.join(isoRoot, 'home');
+    fs.mkdirSync(isoHome, { recursive: true });
+    const isoEnv = {
+      ...process.env,
+      HOME: isoHome,
+      USERPROFILE: isoHome,
+      ANTIGRAVITY_NO_DAEMON: '1',
+      GIT_AUTHOR_NAME: 'Agensi E2E',
+      GIT_AUTHOR_EMAIL: 'agensi@local',
+      GIT_COMMITTER_NAME: 'Agensi E2E',
+      GIT_COMMITTER_EMAIL: 'agensi@local'
+    };
+
+    try {
+      // A. Isolated repo with ONLY minit copied into .claude/skills/minit + cross-agent harnesses (.claude, .cursor, .github/skills)
+      const repoInit = path.join(isoRoot, 'repo-claude-cursor');
+      fs.mkdirSync(path.join(repoInit, '.claude', 'skills'), { recursive: true });
+      fs.mkdirSync(path.join(repoInit, '.cursor'), { recursive: true });
+      fs.mkdirSync(path.join(repoInit, '.github', 'skills'), { recursive: true });
+      fs.writeFileSync(path.join(repoInit, 'package.json'), JSON.stringify({ name: 'cross-agent-app', dependencies: { next: '15.0.0' } }, null, 2));
+      execSync('git init -b main && git add -A && git commit -m "feat: init cross-agent app"', { cwd: repoInit, env: isoEnv, stdio: 'ignore' });
+
+      copyDirRecursiveSync(path.join(REPO_ROOT, 'skills', 'minit'), path.join(repoInit, '.claude', 'skills', 'minit'));
+      const minitOut = execFileSync(process.execPath, [path.join(repoInit, '.claude', 'skills', 'minit', 'scripts', 'minit.mjs'), 'init', '-y'], {
+        cwd: repoInit,
+        env: isoEnv,
+        encoding: 'utf8'
+      });
+      assert.match(minitOut, /10\/10 Passed/);
+      assert.equal(fs.existsSync(path.join(repoInit, 'AGENTS.md')), true);
+      assert.equal(fs.existsSync(path.join(repoInit, '.claude', 'rules', 'memory-bank.md')), true);
+      assert.equal(fs.existsSync(path.join(repoInit, '.cursor', 'rules', 'memory-bank.mdc')), true);
+      assert.equal(fs.existsSync(path.join(repoInit, '.github', 'instructions', 'memory-bank.instructions.md')), true);
+
+      // B. Isolated repo with ONLY mbacklog, mplan, msprint, mdocs, mstart, msync, mclear, mcontext, morganize, mbrick (NO root scripts/ or templates/)
+      const soloRepo = path.join(isoRoot, 'repo-solo-skills');
+      fs.mkdirSync(soloRepo, { recursive: true });
+      fs.writeFileSync(path.join(soloRepo, 'package.json'), JSON.stringify({ name: 'solo-skill-app' }, null, 2));
+      fs.writeFileSync(path.join(soloRepo, 'skills-lock.json'), JSON.stringify({ version: 1, skills: { mbacklog: { source: 'johnny-saigon/antigravity-memory-bank' } } }, null, 2));
+      fs.writeFileSync(path.join(soloRepo, 'ARCHITECTURE.md'), '# Solo App Architecture\n- Fastify API.\n');
+      fs.writeFileSync(path.join(soloRepo, 'README.md'), '# Solo App\n\nSee [Arch](ARCHITECTURE.md).\n');
+      execSync('git init -b main && git add -A && git commit -m "feat: seed solo repo"', { cwd: soloRepo, env: isoEnv, stdio: 'ignore' });
+
+      const harnessPaths = {
+        mbacklog: path.join(soloRepo, '.cursor', 'skills', 'mbacklog'),
+        mplan: path.join(soloRepo, '.claude', 'skills', 'mplan'),
+        msprint: path.join(soloRepo, '.claude', 'skills', 'msprint'),
+        mdocs: path.join(soloRepo, '.github', 'skills', 'mdocs'),
+        mcontext: path.join(soloRepo, '.agents', 'skills', 'mcontext'),
+        mstart: path.join(soloRepo, '.claude', 'skills', 'mstart'),
+        msync: path.join(soloRepo, '.cursor', 'skills', 'msync'),
+        mclear: path.join(soloRepo, '.agents', 'skills', 'mclear'),
+        morganize: path.join(soloRepo, '.claude', 'skills', 'morganize'),
+        mbrick: path.join(soloRepo, '.claude', 'skills', 'mbrick')
+      };
+      for (const [sk, dest] of Object.entries(harnessPaths)) {
+        copyDirRecursiveSync(path.join(REPO_ROOT, 'skills', sk), dest);
+      }
+
+      // 1. mbacklog standalone: add + list (must write to soloRepo/docs/backlog.json, NOT inside .cursor/skills/mbacklog!)
+      const addOut = execFileSync(process.execPath, [path.join(harnessPaths.mbacklog, 'scripts', 'mbacklog.mjs'), 'add', 'Standalone Skill Backlog Task'], {
+        cwd: soloRepo,
+        env: isoEnv,
+        encoding: 'utf8'
+      });
+      assert.match(addOut, /Added task \[FEAT-101\]/);
+      assert.equal(fs.existsSync(path.join(soloRepo, 'docs', 'backlog.json')), true);
+      assert.equal(fs.existsSync(path.join(harnessPaths.mbacklog, 'docs')), false, 'mbacklog must never write docs/ inside its own skill install folder');
+
+      // 2. mplan standalone: split into atomic tickets & verify docs/planning/
+      const planOut = execFileSync(process.execPath, [path.join(harnessPaths.mplan, 'scripts', 'mplan.mjs'), 'split', 'FEAT-101', 'Subtask Alpha|Subtask Beta'], {
+        cwd: soloRepo,
+        env: isoEnv,
+        encoding: 'utf8'
+      });
+      assert.match(planOut, /Split \[FEAT-101\] into 2 atomic backlog ticket/);
+      assert.equal(fs.existsSync(path.join(soloRepo, 'docs', 'planning', 'implementation_plan.md')), true);
+
+      // 3. msprint standalone: close FEAT-102
+      const doneOut = execFileSync(process.execPath, [path.join(harnessPaths.msprint, 'scripts', 'msprint.mjs'), 'done', 'FEAT-102'], {
+        cwd: soloRepo,
+        env: isoEnv,
+        encoding: 'utf8'
+      });
+      assert.match(doneOut, /FEAT-102.*DONE/);
+
+      // 4. mdocs standalone: scaffold & lint all 10 living docs
+      execFileSync(process.execPath, [path.join(harnessPaths.mdocs, 'scripts', 'mdocs.mjs')], { cwd: soloRepo, env: isoEnv, encoding: 'utf8' });
+      const docsLintOut = execFileSync(process.execPath, [path.join(harnessPaths.mdocs, 'scripts', 'mdocs.mjs'), '--lint'], {
+        cwd: soloRepo,
+        env: isoEnv,
+        encoding: 'utf8'
+      });
+      assert.match(docsLintOut, /All 10 Canonical Living Docs exist/);
+
+      // 5. morganize standalone: organize root docs & preserve valid skills-lock.json
+      execFileSync(process.execPath, [path.join(harnessPaths.morganize, 'scripts', 'morganize.mjs')], {
+        cwd: soloRepo,
+        env: isoEnv,
+        encoding: 'utf8'
+      });
+      assert.equal(fs.existsSync(path.join(soloRepo, 'ARCHITECTURE.md')), false);
+      assert.equal(fs.existsSync(path.join(soloRepo, 'skills-lock.json')), true, 'Valid non-empty skills-lock.json must be preserved');
+      assert.match(fs.readFileSync(path.join(soloRepo, 'README.md'), 'utf8'), /docs\/architecture\/TECHNICAL_ARCHITECTURE\.md/);
+
+      // 6. mbrick standalone: list, install --platforms web, and doctor
+      const brickList = execFileSync(process.execPath, [path.join(harnessPaths.mbrick, 'scripts', 'mbrick.mjs'), 'list'], {
+        cwd: soloRepo,
+        env: isoEnv,
+        encoding: 'utf8'
+      });
+      assert.match(brickList, /user-profile@1\.0\.0/);
+      execFileSync(process.execPath, [path.join(harnessPaths.mbrick, 'scripts', 'mbrick.mjs'), 'install', 'user-profile', '--platforms', 'web', '--with-schema'], {
+        cwd: soloRepo,
+        env: isoEnv,
+        encoding: 'utf8'
+      });
+      const brickDoc = execFileSync(process.execPath, [path.join(harnessPaths.mbrick, 'scripts', 'mbrick.mjs'), 'doctor', 'user-profile'], {
+        cwd: soloRepo,
+        env: isoEnv,
+        encoding: 'utf8'
+      });
+      assert.match(brickDoc, /Brick Doctor passed with 0 structural issues/);
+
+      // 7. mstart, msync, mclear, mcontext standalone execution
+      fs.mkdirSync(path.join(soloRepo, 'memory-bank'), { recursive: true });
+      fs.writeFileSync(path.join(soloRepo, 'memory-bank', 'activeContext.md'), '# Active Context\n\n## 1. Current Phase & Sprint Objective\n- Active\n');
+      fs.writeFileSync(path.join(soloRepo, 'memory-bank', 'progress.md'), '# Progress\n\n## 1. Milestone Tracking\n- [x] Init\n');
+      fs.writeFileSync(path.join(soloRepo, 'AGENTS.md'), '# Solo App\n\n- Keep concise.\n');
+
+      execFileSync(process.execPath, [path.join(harnessPaths.msync, 'scripts', 'msync.mjs')], { cwd: soloRepo, env: isoEnv, encoding: 'utf8' });
+      assert.equal(fs.existsSync(path.join(soloRepo, 'memory-bank', 'integrationsAndCustomizations.md')), true);
+
+      const startOut = execFileSync(process.execPath, [path.join(harnessPaths.mstart, 'scripts', 'mstart.mjs')], {
+        cwd: soloRepo,
+        env: isoEnv,
+        encoding: 'utf8'
+      });
+      assert.match(startOut, /Memory Bank Session Ready/);
+
+      const clearOut = execFileSync(process.execPath, [path.join(harnessPaths.mclear, 'scripts', 'mclear.mjs')], {
+        cwd: soloRepo,
+        env: isoEnv,
+        encoding: 'utf8'
+      });
+      assert.match(clearOut, /Session State Checkpointed/);
+
+      const ctxOut = execFileSync(process.execPath, [path.join(harnessPaths.mcontext, 'scripts', 'mcontext.mjs'), '--context'], {
+        cwd: soloRepo,
+        env: isoEnv,
+        encoding: 'utf8'
+      });
+      assert.match(ctxOut, /Active Skills \(\d+\):/);
+      const lintOut = execFileSync(process.execPath, [path.join(harnessPaths.mcontext, 'scripts', 'mcontext.mjs')], {
+        cwd: soloRepo,
+        env: isoEnv,
+        encoding: 'utf8'
+      });
+      assert.match(lintOut, /0 violations found/);
+    } finally {
+      fs.rmSync(isoRoot, { recursive: true, force: true });
+    }
+  });
+
+  test('3. v2.1.0 features: plan auto-archival, trickle-up patch archive, fleet status, and 4-column Kanban children', () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mb-v21-test-'));
+    try {
+      const mockMain = path.join(tmpRoot, 'main-mb');
+      const mockDownstream = path.join(tmpRoot, 'downstream-app');
+      fs.mkdirSync(path.join(mockMain, 'scripts'), { recursive: true });
+      fs.mkdirSync(path.join(mockMain, 'templates', 'scripts'), { recursive: true });
+      fs.mkdirSync(path.join(mockMain, 'docs', 'planning'), { recursive: true });
+      fs.mkdirSync(path.join(mockMain, 'memory-bank'), { recursive: true });
+      fs.writeFileSync(path.join(mockMain, 'AGENTS.md'), '# Main MB\n');
+      fs.writeFileSync(path.join(mockMain, 'scripts', 'backlog.mjs'), '// upstream v1\n');
+      fs.writeFileSync(path.join(mockMain, 'templates', 'scripts', 'backlog.mjs'), '// upstream v1\n');
+      fs.writeFileSync(path.join(mockMain, 'docs', 'backlog.json'), JSON.stringify({ project: 'main-mb', tasks: [] }, null, 2));
+
+      fs.mkdirSync(path.join(mockDownstream, 'scripts'), { recursive: true });
+      fs.mkdirSync(path.join(mockDownstream, 'docs', 'planning'), { recursive: true });
+      fs.mkdirSync(path.join(mockDownstream, 'memory-bank'), { recursive: true });
+      fs.writeFileSync(path.join(mockDownstream, 'AGENTS.md'), '# Downstream App\n');
+      fs.writeFileSync(path.join(mockDownstream, 'docs', 'backlog.json'), JSON.stringify({ project: 'downstream-app', tasks: [] }, null, 2));
+
+      const mbacklogScript = path.join(REPO_ROOT, 'skills', 'mbacklog', 'scripts', 'mbacklog.mjs');
+      const minitScript = path.join(REPO_ROOT, 'skills', 'minit', 'scripts', 'minit.mjs');
+      const testEnv = { ...process.env, HOME: tmpRoot };
+
+      // 1. Plan auto-archival on stage-plan (with duplicate deduplication)
+      const firstPlan = '# Implementation Plan — Initial Blueprint\n\n## 1. Goal\nInitial design.\n';
+      fs.writeFileSync(path.join(mockDownstream, 'docs', 'planning', 'implementation_plan.md'), firstPlan, 'utf8');
+      const stageOut1 = execFileSync(process.execPath, [mbacklogScript, 'stage-plan', 'Second Feature Plan'], {
+        cwd: mockDownstream,
+        env: testEnv,
+        encoding: 'utf8'
+      });
+      assert.match(stageOut1, /Archived previous plan -> docs\/planning\/archive\/.*_implementation_plan\.md/);
+      const planArchiveDir = path.join(mockDownstream, 'docs', 'planning', 'archive');
+      const archivedPlans1 = fs.readdirSync(planArchiveDir).filter(f => f.endsWith('.md'));
+      assert.equal(archivedPlans1.length, 1);
+      assert.match(fs.readFileSync(path.join(planArchiveDir, archivedPlans1[0]), 'utf8'), /Initial Blueprint/);
+
+      // Re-staging with identical plan content should skip duplicate snapshot
+      fs.writeFileSync(path.join(mockDownstream, 'docs', 'planning', 'implementation_plan.md'), firstPlan, 'utf8');
+      execFileSync(process.execPath, [mbacklogScript, 'stage-plan', 'Third Feature Plan'], {
+        cwd: mockDownstream,
+        env: testEnv,
+        encoding: 'utf8'
+      });
+      assert.equal(fs.readdirSync(planArchiveDir).filter(f => f.endsWith('.md')).length, 1);
+
+      // 2. Four-column transitions (todo -> ready -> in_progress -> done) & children retrieval
+      execFileSync(process.execPath, [mbacklogScript, 'status', 'FEAT-101', 'ready'], { cwd: mockDownstream, env: testEnv, encoding: 'utf8' });
+      execFileSync(process.execPath, [mbacklogScript, 'split', 'FEAT-101', 'Child A', 'Child B'], { cwd: mockDownstream, env: testEnv, encoding: 'utf8' });
+      const childrenOut = execFileSync(process.execPath, [mbacklogScript, 'children'], { cwd: mockDownstream, env: testEnv, encoding: 'utf8' });
+      assert.match(childrenOut, /Child A/);
+      assert.match(childrenOut, /Child B/);
+      execFileSync(process.execPath, [mbacklogScript, 'status', 'FEAT-101', 'in_progress'], { cwd: mockDownstream, env: testEnv, encoding: 'utf8' });
+      execFileSync(process.execPath, [mbacklogScript, 'done', 'FEAT-101'], { cwd: mockDownstream, env: testEnv, encoding: 'utf8' });
+
+      // 3. Standalone minit fleet status
+      const fleetOut = execFileSync(process.execPath, [minitScript, 'fleet', 'status', '--dir', mockDownstream], {
+        cwd: mockDownstream,
+        env: testEnv,
+        encoding: 'utf8'
+      });
+      assert.match(fleetOut, /Fleet Installation Summary/);
+      assert.match(fleetOut, /downstream-app/);
+
+      // 4. Trickle-Up Auto-Accept + Archive (johnny-saigon)
+      fs.writeFileSync(path.join(mockDownstream, 'scripts', 'backlog.mjs'), '// upstream v2 by johnny-saigon\n');
+      const trickleTrusted = execFileSync(process.execPath, [
+        minitScript, 'trickle-up', '--dir', mockDownstream, '--main-root', mockMain, '--author', 'johnny-saigon'
+      ], { cwd: mockDownstream, env: testEnv, encoding: 'utf8' });
+      assert.match(trickleTrusted, /TRICKLE-UP AUTO-ACCEPTED/);
+      assert.match(fs.readFileSync(path.join(mockMain, 'scripts', 'backlog.mjs'), 'utf8'), /upstream v2 by johnny-saigon/);
+      assert.match(fs.readFileSync(path.join(mockMain, 'templates', 'scripts', 'backlog.mjs'), 'utf8'), /upstream v2 by johnny-saigon/);
+
+      // 5. Trickle-Up External Contributor Hold + Accept + Archive
+      fs.writeFileSync(path.join(mockDownstream, 'scripts', 'backlog.mjs'), '// upstream v3 by external-dev\n');
+      const trickleExt = execFileSync(process.execPath, [
+        minitScript, 'trickle-up', '--dir', mockDownstream, '--main-root', mockMain, '--author', 'external-dev'
+      ], { cwd: mockDownstream, env: testEnv, encoding: 'utf8' });
+      assert.match(trickleExt, /TRICKLE-UP HELD FOR REVIEW/);
+      const mainBj = JSON.parse(fs.readFileSync(path.join(mockMain, 'docs', 'backlog.json'), 'utf8'));
+      const reviewTicket = mainBj.tasks.find(t => t.trickleUp && t.trickleUp.author === 'external-dev');
+      assert.ok(reviewTicket, 'Expected external contributor trickle-up review ticket');
+
+      const acceptOut = execFileSync(process.execPath, [
+        minitScript, 'trickle-up', '--accept', reviewTicket.id, '--main-root', mockMain
+      ], { cwd: mockDownstream, env: testEnv, encoding: 'utf8' });
+      assert.match(acceptOut, /Accepted trickled-up fix/);
+      assert.match(fs.readFileSync(path.join(mockMain, 'scripts', 'backlog.mjs'), 'utf8'), /upstream v3 by external-dev/);
+
+      // 6. Trickle-Up Archive inspection (--archive-list)
+      const archiveDir = path.join(mockMain, 'docs', 'trickle-up', 'archive');
+      assert.equal(fs.readdirSync(archiveDir).filter(f => f.endsWith('.patch')).length >= 2, true);
+      assert.equal(fs.readdirSync(archiveDir).filter(f => f.endsWith('.meta.json')).length >= 2, true);
+      const listArchOut = execFileSync(process.execPath, [
+        minitScript, 'trickle-up', '--archive-list', '--main-root', mockMain
+      ], { cwd: mockDownstream, env: testEnv, encoding: 'utf8' });
+      assert.match(listArchOut, /Trickle-Up Archive History/);
+      assert.match(listArchOut, /auto-accepted/);
+      assert.match(listArchOut, /approved-external/);
+    } finally {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
   });
 });

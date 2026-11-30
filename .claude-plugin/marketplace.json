@@ -1,0 +1,32 @@
+{
+  "name": "antigravity-memory-bank",
+  "owner": {
+    "name": "johnny-saigon",
+    "url": "https://github.com/johnny-saigon"
+  },
+  "metadata": {
+    "description": "11 standalone, cross-agent Agent Skills for Three-Tier Memory Bank, Four-Column zero-token Kanban, plan & trickle-up archiving, worktree fleet management, living documentation, repo organization, and hexagonal bricks (Agensi.io & Agent Skills standard).",
+    "version": "2.1.0",
+    "pluginRoot": "./skills"
+  },
+  "plugins": [
+    {
+      "name": "memory-bank",
+      "description": "Complete Three-Tier Memory Bank, Zero-Token Backlog, 3-Artifact Planning, Living Docs, Repo Organizer, and Hexagonal Brick skill suite for Claude Code, Cursor, Copilot, Codex, Antigravity, and 20+ agents.",
+      "source": "./",
+      "skills": [
+        "./skills/minit",
+        "./skills/mstart",
+        "./skills/msync",
+        "./skills/mclear",
+        "./skills/mcontext",
+        "./skills/mbacklog",
+        "./skills/mplan",
+        "./skills/msprint",
+        "./skills/mdocs",
+        "./skills/morganize",
+        "./skills/mbrick"
+      ]
+    }
+  ]
+}

@@ -1,21 +1,17 @@
 # antigravity-memory-bank — Active Context & Sprint State
 
 ## 1. Current Phase & Sprint Objective
-<<<<<<< Updated upstream
-- **Last Synchronized Commit**: `22e63f4` — "feat(memory): add non-destructive compaction watermark delta tracking on /start and /clear [skip ci]" (2026-10-31)
-=======
-- **Last Synchronized Commit**: `22e63f4` — "feat(memory): add non-destructive compaction watermark delta tracking on /start and /clear [skip ci]" (2026-10-31)
->>>>>>> Stashed changes
-- **Current Phase**: v1.5 Unified Canonical Living Documentation Hierarchy & Deep Universal Harvester (`FEAT-121`), Hexagonal `user-profile` Brick (`FEAT-120`), & Correlated 3-Artifact Planning Mode (`22/22` backlog tickets `DONE`).
-- **Sprint Goal**: Dogfood the Three-Tier Memory Bank, Canonical Living Documentation Hierarchy & Deep Universal Harvester (`docs/INDEX.md` + 4 Pillars), Pluggable Hexagonal Bricks (`bricks/user-profile`), and Decoupled Zero-Token Backlog Engine while keeping upstream templates 100% byte-identical and synchronized across all 5 repositories (`antigravity-memory-bank`, `SnapCal`, `BinaryDay`, `RemoveBackGround`, `wiro`).
+- **Last Synchronized Commit**: `c9b5ee9` — "fix(backlog): enforce exact repoRoot ownership in findTargetBrainDirs to prevent sibling repo collision" (2026-11-30)
+- **Current Phase**: v2.0 Agensi.io Standalone Cross-Agent Skills (`FEAT-125`..`FEAT-129`: 11 self-contained `m*` skills), Unified Canonical Living Docs (`FEAT-121`), Hexagonal `user-profile` Brick (`FEAT-120`), & Correlated 3-Artifact Planning (`27/27` backlog tickets `DONE`).
+- **Sprint Goal**: Publish and dogfood the 11 self-contained `m*` Agent Skills (`minit`, `mstart`, `msync`, `mclear`, `mcontext`, `mbacklog`, `mplan`, `msprint`, `mdocs`, `morganize`, `mbrick`) across Claude Code, Cursor, GitHub Copilot, Codex, Antigravity, and 20+ agents while keeping `bin/cli.mjs` and templates 100% synchronized.
 
 ## 2. Recent Technical Decisions & Accomplishments
-1. **feat(docs): unify `FEAT-121` Canonical Living Documentation Hierarchy & Deep Universal Harvester (`docs/design/DESIGN.md`, `scripts/sync-living-docs.mjs`, `templates/scripts/sync-living-docs.mjs`, `.agents/rules/docs-living-specs.md`, `README.md`) and roll out `upgrade` across `SnapCal`, `BinaryDay`, `RemoveBackGround`, and `wiro` (`10/10` canonical docs active, custom/nested docs classified & archived with repo-wide link rewriting, `10/10` ingestion checklist passed)**
-2. **feat(bricks): extract `bricks/user-profile` Hexagonal Brick (`FEAT-120`) with 4-provider Social OAuth (Google, Apple, Facebook, Microsoft), 3-Tier Pluggable UX/UI (`headless/` + `themed-ui/` + `src/adapters/user-profile-theme.adapter.ts`), and `BUG-737`/`BUG-738` non-regression tests**
-3. **feat(skills): implement executable `/context`, `/clear`, `/effort`, `/credits`, and `/usage` skills and CLI inspectors (`FEAT-119` & `FEAT-120`)**
-4. **feat(memory): implement native `model_decision` progressive disclosure and `< 50-line` root `AGENTS.md` (`FEAT-118`)**
-5. **feat(organize): implement `FEAT-117` AI-native repository & root reorganization engine (`lib/repo-organizer.mjs`, `npx antigravity-memory-bank organize`)**
+1. **feat(skills): repackage `antigravity-memory-bank` into 11 standalone cross-agent `m*` skills for Agensi.io (`FEAT-125`..`FEAT-129`: `lib/workspace-utils.mjs`, `scripts/build-skills.mjs`, `.claude-plugin/`, standalone isolated E2E tests)**
+2. **feat(docs): unify `FEAT-121` Canonical Living Documentation Hierarchy & Deep Universal Harvester (`docs/design/DESIGN.md`, `scripts/sync-living-docs.mjs`, `templates/scripts/sync-living-docs.mjs`, `.agents/rules/docs-living-specs.md`, `README.md`)**
+3. **feat(bricks): extract `bricks/user-profile` Hexagonal Brick (`FEAT-120`) with 4-provider Social OAuth and 3-Tier Pluggable UX/UI**
+4. **feat(skills): implement executable `/mcontext` (`--context`, `--credits`, `--usage`, `--effort`), `/mclear`, and `/mstart` cross-agent inspectors**
+5. **feat(organize): implement `FEAT-117` AI-native repository organizer (`lib/repo-organizer.mjs`, `/morganize`) preserving valid `skills-lock.json` manifests**
 
 ## 3. Operational Context & Active Backlog
 - **Observer Status**: The Memory Bank acts strictly as a passive context listener and baseline reflector (`< 150 lines` per file). Detailed living specifications reside in [`docs/INDEX.md`](../docs/INDEX.md) (`docs/{architecture,design,quality,operations}/`), while active ticket management lives in [`docs/backlog.json`](../docs/backlog.json).
-- **Current Focus**: All `22/22` backlog items are `DONE` and all 5 colocated repositories are upgraded to the unified `FEAT-121` Living Documentation & Deep Harvester baseline.
+- **Current Focus**: All `27/27` backlog items are `DONE`, `npm run skills:verify` and `npm test` (`17/17` tests) pass cleanly. Ready to tag/push to GitHub (`agent-skills` topic) and list on Agensi.io.

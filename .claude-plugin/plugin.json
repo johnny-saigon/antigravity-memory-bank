@@ -1,0 +1,24 @@
+{
+  "name": "memory-bank",
+  "version": "2.1.0",
+  "description": "Three-Tier Memory Bank, Four-Column Zero-Token Kanban, Plan & Trickle-Up Archiving, Worktree Fleet Manager, Living Docs Harvester, Repo Organizer, and Hexagonal Bricks packaged as 11 standalone cross-agent skills.",
+  "author": {
+    "name": "johnny-saigon",
+    "url": "https://github.com/johnny-saigon"
+  },
+  "repository": "https://github.com/johnny-saigon/antigravity-memory-bank",
+  "license": "MIT",
+  "skills": [
+    "../skills/minit",
+    "../skills/mstart",
+    "../skills/msync",
+    "../skills/mclear",
+    "../skills/mcontext",
+    "../skills/mbacklog",
+    "../skills/mplan",
+    "../skills/msprint",
+    "../skills/mdocs",
+    "../skills/morganize",
+    "../skills/mbrick"
+  ]
+}

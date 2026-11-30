@@ -3,9 +3,45 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![CI](https://github.com/johnny-saigon/antigravity-memory-bank/actions/workflows/ci.yml/badge.svg)](https://github.com/johnny-saigon/antigravity-memory-bank/actions)
 
-A production-tested **Three-Tier Memory Bank** brick, **Decoupled Zero-Token Backlog Engine**, **Correlated 3-Artifact Planning Mode**, and **Antigravity Plugin** for autonomous, context-aware AI pair programming.
+A production-tested **Three-Tier Memory Bank**, **Decoupled Zero-Token Backlog Engine**, **Correlated 3-Artifact Planning Mode**, and **11 Standalone Cross-Agent Skills** packaged for **Agensi.io**, **Claude Code**, **Cursor**, **GitHub Copilot**, **Codex**, **Antigravity**, and **20+ AI coding agents**.
 
-Eliminates context drift, prevents cross-database contamination, enforces token limits (`< 150 lines` per document and `< 24 KB` expanded rule cap), correlates **Antigravity Planning Mode (`task.md`, `implementation_plan.md`, `walkthrough.md`)** 1-to-1 with your local backlog (`docs/backlog.json`), and enables continuous session cycling without manual restarts.
+Eliminates context drift, prevents cross-database contamination, enforces token limits (`< 150 lines` per document and `<= 50 lines` root directives), correlates **3-Artifact Planning Mode (`task.md`, `implementation_plan.md`, `walkthrough.md`)** 1-to-1 with your local backlog (`docs/backlog.json`), and lets every command install individually as a self-contained Agent Skill (`agentskills.io` / `npx skills` / Agensi.io).
+
+---
+
+## 🚀 Quick Install on Agensi.io & 20+ AI Agents (`minit` .. `mbrick`)
+
+Every Memory Bank workflow and CLI command is packaged as an **independent, self-contained Agent Skill** under [`skills/`](skills/) (with `.claude-plugin/marketplace.json` and `agentskills.io` `SKILL.md` manifests) so you can install the full suite or list & install any single skill on **Agensi.io** into **Claude Code, Cursor, GitHub Copilot, Codex, Windsurf, Cline, Roo Code, Antigravity, and 20+ agents**:
+
+```bash
+# Install all 11 Memory Bank skills across detected agents (Claude Code, Cursor, Copilot, Antigravity, etc.):
+npx skills add johnny-saigon/antigravity-memory-bank
+
+# List all 11 skills in this repository:
+npx skills add johnny-saigon/antigravity-memory-bank --list
+
+# Install a single standalone skill into Claude Code, Cursor, or Copilot:
+npx skills add johnny-saigon/antigravity-memory-bank --skill mbacklog --agent claude-code cursor github-copilot
+```
+
+### The 11 Standalone Agensi.io Skills (`m*`)
+
+| Skill | Trigger | What It Does Standalone (Zero Repo Setup Required) | Target Agents |
+| :--- | :--- | :--- | :--- |
+| **[`minit`](skills/minit/SKILL.md)** | `/minit` | Bootstraps (`init`), upgrades (`upgrade`), exports (`export`), and uninstalls (`uninstall`) Three-Tier Memory + cross-agent rules (`.claude/rules/`, `.cursor/rules/`, `.github/instructions/`, `.agents/rules/`) | 20+ Agents |
+| **[`mstart`](skills/mstart/SKILL.md)** | `/mstart` | Pre-flight state checkpoint + batch-reads `memory-bank/*.md`, `docs/backlog.json`, git commits & service health | 20+ Agents |
+| **[`msync`](skills/msync/SKILL.md)** | `/msync` | 2-phase milestone closure & incremental sync of git commits, masked `.env*` keys, MCP servers & skills | 20+ Agents |
+| **[`mclear`](skills/mclear/SKILL.md)** | `/mclear` | Persists disk state & resets active delta tracking cleanly before `/clear` or `/compact` | 20+ Agents |
+| **[`mcontext`](skills/mcontext/SKILL.md)** | `/mcontext` | Audits `<150`-line memory & `<=50`-line root budgets, inspects per-turn tokens (`--credits`/`--usage`), and sets `/effort` tiers | 20+ Agents |
+| **[`mbacklog`](skills/mbacklog/SKILL.md)** | `/mbacklog` | Zero-token `docs/backlog.json` CRUD, `.zip` UX/UI attachment unpacker & interactive Kanban (`backlog.html`) | 20+ Agents |
+| **[`mplan`](skills/mplan/SKILL.md)** | `/mplan` | Explore → Plan → Execute 3-artifact planner (`task.md`, `implementation_plan.md`, `walkthrough.md`) + atomic ticket splitting | 20+ Agents |
+| **[`msprint`](skills/msprint/SKILL.md)** | `/msprint` | Autonomous context-frugal ticket execution (`<=8` tool turns), Dual-Test `BUG-*` gate & Live E2E closure check | 20+ Agents |
+| **[`mdocs`](skills/mdocs/SKILL.md)** | `/mdocs` | Scaffolds & harvests the 10-doc Canonical Living Docs Hierarchy (`docs/INDEX.md` + 4 pillars) & routes/schemas/tokens | 20+ Agents |
+| **[`morganize`](skills/morganize/SKILL.md)** | `/morganize` | AI-native repo organizer: relocates root specs via `git mv`, rewrites links, preserves `skills-lock.json`, hardens `.gitignore` | 20+ Agents |
+| **[`mbrick`](skills/mbrick/SKILL.md)** | `/mbrick` | Shared Hexagonal Brick engine (`bricks/user-profile`: 4-provider OAuth + 3-tier pluggable Web/iOS/Android UI) | 20+ Agents |
+
+> [!TIP]
+> **Listing on Agensi.io**: Add the `agent-skills` topic to this GitHub repository, verify discovery with `npx skills add . --list`, and submit `https://github.com/johnny-saigon/antigravity-memory-bank` (or individual skill subdirectories `skills/m*`) on [agensi.io/submit](https://agensi.io/submit).
 
 ---
 

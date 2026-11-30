@@ -1,0 +1,19 @@
+{
+  "name": "memory-bank",
+  "displayName": "Antigravity Memory Bank",
+  "version": "2.0.0",
+  "description": "11 standalone, cross-agent Agent Skills (minit, mstart, msync, mclear, mcontext, mbacklog, mplan, msprint, mdocs, morganize, mbrick) for Three-Tier Memory, Zero-Token Backlog, 3-Artifact Planning, and Living Docs.",
+  "suggestedPrompts": [
+    "/minit",
+    "/mstart",
+    "/msync",
+    "/mclear",
+    "/mcontext",
+    "/mbacklog",
+    "/mplan",
+    "/msprint",
+    "/mdocs",
+    "/morganize",
+    "/mbrick"
+  ]
+}

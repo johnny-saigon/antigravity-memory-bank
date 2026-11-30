@@ -18,3 +18,7 @@ memory-backups/
 .env.*.local
 test-results/
 playwright-report/
+.agents/plugins/memory-bank-board/
+*.log
+.next/
+.wrangler/

@@ -1,52 +1,22 @@
-<!-- antigravity-planning-sync -->
-# Antigravity Memory Bank — Planning & Execution Checklist (`task.md`)
+# Task Checklist — Package All Memory Bank Features into Skills, Plan Archiving & Trickle-Up Archive (v2.1.0)
 
-> [!NOTE]
-> **Correlated Backlog & Planning Mode**: Automatically synchronized with [`docs/backlog.json`](file:///Users/jbb/Documents/antigravity-memory-bank/docs/backlog.json), [`implementation_plan.md`](file:///Users/jbb/Documents/antigravity-memory-bank/docs/planning/implementation_plan.md), and [`walkthrough.md`](file:///Users/jbb/Documents/antigravity-memory-bank/docs/planning/walkthrough.md).
-> - **Current Phase**: v1.5 Unified Canonical Living Documentation Hierarchy & Deep Universal Harvester (`FEAT-121`), Hexagonal `user-profile` Brick (`FEAT-120`), & Correlated 3-Artifact Planning Mode (`22/22` backlog tickets `DONE`).
-> - **Backlog Progress**: `31/31` tickets completed (`0` in progress, `0` queued).
-
-## 1. Context Discovery & Architectural Baseline
-- [x] Ingest Three-Tier Memory Hierarchy (`~/.gemini/GEMINI.md`, `.agents/rules/infra.md`, `memory-bank/*.md`)
-- [x] Index repository topology, `.env*` contracts, active MCP servers & Antigravity skills (`memory-bank/integrationsAndCustomizations.md`)
-- [x] Correlate local operational backlog (`docs/backlog.json`) with 3-Artifact Planning Mode (`task.md`, `implementation_plan.md`, `walkthrough.md`)
-
-## 2. Active Sprint & Planning Focus (`In Progress`)
-- [x] All currently tracked backlog tickets in `docs/backlog.json` are completed and verified.
-- [ ] Capture next feature wave via `npm run backlog add "<title>"` or the Review pane Kanban (`backlog.html`).
-
-## 3. Queued Backlog & Next Implementation Wave (`To-Do`)
-- *(No pending `todo` tickets — backlog is 100% clear)*
-
-## 4. Completed & Verified Engineering Tasks (`Done`)
-- [x] **[FEAT-101]** Three-Tier Memory Bank Brick, 2-Phase Continuous Cycle & <150-Line Linter
-- [x] **[FEAT-102]** On-the-Fly CLI Initializer & Universal One-Line Shell Installer
-- [x] **[FEAT-103]** Consolidated Context Export & Zero-Loss Clean Deinstallation
-- [x] **[FEAT-104]** Non-Destructive In-Place Upgrade Workflow for Existing Installations
-- [x] **[FEAT-105]** Automated Historical Context Scraper (Git, Docs & Antigravity Transcripts)
-- [x] **[FEAT-106]** Incremental Context Auto-Synchronizer, Git Post-Commit Hook & CI Workflow
-- [x] **[FEAT-107]** Passive Observer Invariant & Operational Board Separation into docs/
-- [x] **[FEAT-108]** Decoupled Zero-Token Backlog Engine, /backlog-start Skill & Review Pane Kanban
-- [x] **[FEAT-109]** Automated Board & Bug Record Adapter During init / upgrade
-- [x] **[FEAT-110]** Dogfooding & Strict Upstream Package Isolation Architecture
-- [x] **[BUG-101]** Preserve Existing Curated Notes Non-Destructively in sync-memory-context.mjs
-- [x] **[BUG-102]** Bypass post-commit Hook During Git Rebase, Cherry-Pick & Merge
-- [x] **[BUG-103]** Fix Active Brain Directory Discovery & Always Render docs/backlog.html
-- [x] **[BUG-104]** Remove Downstream Project Names & Private Host IPs from Upstream Templates
-- [x] **[BUG-105]** Prevent MILESTONE-* Items from Being Re-Imported as Duplicate Feature Tasks
-- [x] **[BUG-106]** Fix Stale _npx Cache, Workspace-Dominance Brain Matching & Sandboxed Kickoff Prompt Clipboard/Bridge
-- [x] **[FEAT-111]** Automated Zero-Dependency E2E CLI Test Suite (init, upgrade, sync, export, uninstall)
-- [x] **[FEAT-112]** Automated Byte-Parity Check Between scripts/backlog.mjs and templates/scripts/backlog.mjs
-- [x] **[FEAT-113]** Automatic Context & UX/UI .zip Bundle Ingestion in /backlog-start & Backlog Engine
-- [x] **[BUG-107]** Pull API Keys, Env Contracts, MCP Server Configs & Customizations into Memory Bank on Init/Upgrade/Sync
-- [x] **[FEAT-114]** On-the-Fly Lifecycle Hooks (.agents/hooks.json), Zero-Manual-Step Memory Registration & 10-Point Mandatory Ingestion Checklist
-- [x] **[FEAT-115]** Enforce Strict Live End-to-End Verification Before Ticket Closure Across AGENTS.md & /backlog-start
-- [x] **[FEAT-116]** Correlated 3-Artifact Antigravity Planning Mode (task.md, implementation_plan.md, walkthrough.md) & /backlog-plan Skill
-- [x] **[FEAT-117]** AI-Native Repository & Root Reorganization Engine (organize)
-- [x] **[FEAT-118]** Antigravity Native Rule Discovery & model_decision Progressive Disclosure
-- [x] **[FEAT-119]** Stop the Credit Bleed Controls & Executable Slash-Command Skills (/context, /clear, /effort, /credits, /usage)
-- [x] **[FEAT-120]** Phase 1: Extract SnapCal Multi-Platform OAuth, User Profile & Pluggable UX/UI Brick (bricks/user-profile/)
-- [x] **[FEAT-121]** Canonical Living Documentation Hierarchy & Deep Universal Harvester (docs/INDEX.md + 4 Pillars)
-- [x] **[FEAT-122]** Mandatory Plan-to-Backlog Ticket Creation & Atomic Plan Decomposition (backlog split & plan --from-plan)
-- [x] **[FEAT-123]** Auto-Execute /clear & /compact Pre-Flight on Every /start Workflow Across All Installed Memory Banks
-- [x] **[FEAT-124]** Add per-column and global Sort (Oldest to Newest and vice versa) and manual drag-and-drop / up-down ticket reordering across all Backlog instances
+- [x] **Phase 1: Upstream CLI Consolidation & Trickle-Up Archive (`bin/cli.mjs`)** <!-- id: 1 -->
+  - [x] Integrate upstream `b77d120` (`fleet`, `trickle-up`, worktree-aware detection, sandbox fallback) into `bin/cli.mjs` while preserving cross-agent skill installation logic. <!-- id: 1.1 -->
+  - [x] Implement `archiveTrickleUpFix` in `bin/cli.mjs` to save timestamped `.patch` + `.meta.json` snapshots into `docs/trickle-up/archive/` on both auto-accept (`johnny-saigon`) and external `--accept <ID>`, plus `--archive-list` inspection. <!-- id: 1.2 -->
+- [x] **Phase 2: Implementation Plan Archiving Engine (`scripts/backlog.mjs`)** <!-- id: 2 -->
+  - [x] Implement `archiveExistingPlan` in `scripts/backlog.mjs` & `templates/scripts/backlog.mjs` to auto-snapshot `docs/planning/implementation_plan.md` into `docs/planning/archive/<TIMESTAMP>_<SLUG>_implementation_plan.md` on `stage-plan` (with duplicate skip), and restore standalone `resolveWorkspaceRoot` + `parseCliDirAndArgs`. <!-- id: 2.1 -->
+  - [x] Whitelist `docs/planning/archive/` and `docs/trickle-up/archive/` in `scripts/sync-living-docs.mjs` & `templates/scripts/sync-living-docs.mjs`. <!-- id: 2.2 -->
+- [x] **Phase 3: Skill Specifications & References Update** <!-- id: 3 -->
+  - [x] Update `skills/minit/SKILL.md` & `.agents/skills/minit/SKILL.md` with `fleet`, `trickle-up`, and `docs/trickle-up/archive/` workflows. <!-- id: 3.1 -->
+  - [x] Update `skills/mbacklog/SKILL.md` & `references/BACKLOG_GUIDE.md` with Four-Column Kanban, `children`, `advise`, and auto-annotation. <!-- id: 3.2 -->
+  - [x] Update `skills/mplan/SKILL.md` & `references/PLANNING_GUIDE.md` with Zero-Skip 4-State planning, `docs/planning/archive/` auto-archival, and residual child splitting. <!-- id: 3.3 -->
+  - [x] Update `skills/mcontext/SKILL.md` with `CREDITS_CHEATSHEET.md` and 3-family model roster references. <!-- id: 3.4 -->
+  - [x] Bump version metadata to `2.1.0` across all 11 skills. <!-- id: 3.5 -->
+- [x] **Phase 4: Bundle Specs, Asset Packaging & Manifests** <!-- id: 4 -->
+  - [x] Update `scripts/build-skills.mjs` to include `CREDITS_CHEATSHEET.md` in `mcontext` bundle and build all skills. <!-- id: 4.1 -->
+  - [x] Bump versions in `package.json`, `.claude-plugin/plugin.json`, and `.claude-plugin/marketplace.json` to `2.1.0`. <!-- id: 4.2 -->
+  - [x] Run `npm run skills:build` and verify 100% byte parity (`npm run skills:verify` — `260/260` files). <!-- id: 4.3 -->
+- [x] **Phase 5: Automated Testing & Verification** <!-- id: 5 -->
+  - [x] Add E2E tests for plan archival (`docs/planning/archive/`), trickle-up patch archiving (`docs/trickle-up/archive/`), `minit fleet`, `mbacklog children`, and 4-column transitions in `tests/cli-e2e.test.mjs`. <!-- id: 5.1 -->
+  - [x] Run `npm run lint:memory`, `npm run docs:sync && npm run docs:lint`, and full `npm test` (`18/18` passing, `0` violations). <!-- id: 5.2 -->
+  - [x] Verify standalone `minit.mjs fleet status` and live Four-Column Kanban on `http://127.0.0.1:4201/`. <!-- id: 5.3 -->

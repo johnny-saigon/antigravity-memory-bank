@@ -27,9 +27,11 @@ This index tracks the real-time status of all living specifications across **Arc
 
 ## 🛠️ 2. Operational & Workflow Guides
 
+<!-- ag-section:operational-guides:start -->
 - **Local Backlog Store & Board**: [`backlog.json`](backlog.json) · [`BACKLOG.md`](BACKLOG.md) · [`BACKLOG_GUIDE.md`](BACKLOG_GUIDE.md)
 - **3-Artifact Planning Mode**: [`planning/task.md`](planning/task.md) · [`planning/implementation_plan.md`](planning/implementation_plan.md) · [`planning/walkthrough.md`](planning/walkthrough.md) · [`PLANNING_GUIDE.md`](PLANNING_GUIDE.md)
 - **Pluggable UX/UI & Hexagonal Bricks**: [`BRICK_ARCHITECTURE_GUIDE.md`](BRICK_ARCHITECTURE_GUIDE.md)
+<!-- ag-section:operational-guides:end -->
 
 ---
 

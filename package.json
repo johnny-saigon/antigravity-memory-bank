@@ -1,7 +1,7 @@
 {
   "name": "antigravity-memory-bank",
-  "version": "1.5.0",
-  "description": "Three-Tier Memory Bank brick and Antigravity plugin for autonomous agentic pair programming",
+  "version": "2.1.0",
+  "description": "Three-Tier Memory Bank brick, 11 standalone Agensi.io Agent Skills (minit..mbrick), Four-Column Kanban, Plan & Trickle-Up Archiving, and Worktree-Aware Fleet CLI",
   "type": "module",
   "main": "./bin/cli.mjs",
   "bin": {
@@ -9,6 +9,7 @@
     "agy-memory": "./bin/cli.mjs"
   },
   "files": [
+    ".claude-plugin/",
     "bin/",
     "bricks/",
     "lib/",
@@ -20,6 +21,8 @@
     "install.sh"
   ],
   "scripts": {
+    "skills:build": "node scripts/build-skills.mjs",
+    "skills:verify": "node scripts/build-skills.mjs --verify",
     "lint:memory": "node scripts/lint-memory.mjs",
     "test:e2e": "node --test tests/cli-e2e.test.mjs",
     "test:bricks": "node --test bricks/user-profile/testing/contract.spec.ts",
@@ -46,7 +49,8 @@
     "memory:effort": "node scripts/lint-memory.mjs --effort",
     "memory:clear": "node scripts/lint-memory.mjs --clear",
     "docs:sync": "node scripts/sync-living-docs.mjs",
-    "docs:lint": "node scripts/sync-living-docs.mjs --lint"
+    "docs:lint": "node scripts/sync-living-docs.mjs --lint",
+    "backlog:children": "node scripts/backlog.mjs children"
   },
   "keywords": [
     "antigravity",

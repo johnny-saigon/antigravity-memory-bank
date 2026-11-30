@@ -25,6 +25,53 @@ import {
   runBrickDoctor,
 } from '../lib/brick-engine.mjs';
 import { synthesizeLivingDocs, validateLivingDocsHierarchy } from '../lib/docs-synthesizer.mjs';
+import {
+  resolveBundledTemplatesDir,
+  detectAgentHarnesses,
+} from '../lib/workspace-utils.mjs';
+
+const MANAGED_M_SKILLS = [
+  'minit',
+  'mstart',
+  'msync',
+  'mclear',
+  'mcontext',
+  'mbacklog',
+  'mplan',
+  'msprint',
+  'mdocs',
+  'morganize',
+  'mbrick',
+];
+
+const LEGACY_UNPREFIXED_SKILLS = [
+  'start',
+  'update-memory',
+  'backlog-start',
+  'backlog-plan',
+  'context',
+  'clear',
+  'effort',
+  'credits',
+  'usage',
+];
+
+async function copyDirRecursive(srcDir, destDir) {
+  await fs.mkdir(destDir, { recursive: true });
+  const entries = await fs.readdir(srcDir, { withFileTypes: true });
+  for (const entry of entries) {
+    const srcPath = path.join(srcDir, entry.name);
+    const destPath = path.join(destDir, entry.name);
+    if (entry.isDirectory()) {
+      await copyDirRecursive(srcPath, destPath);
+    } else if (entry.isFile()) {
+      await fs.copyFile(srcPath, destPath);
+      if (srcPath.endsWith('.mjs')) {
+        try { await fs.chmod(destPath, 0o755); } catch {}
+      }
+    }
+  }
+}
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -42,6 +89,13 @@ if (pkgRoot.includes('_npx')) {
 function parseCliArgs(argv) {
   const options = {
     command: 'init',
+    fleetAction: 'upgrade',
+    author: null,
+    mainRoot: null,
+    acceptTicketId: null,
+    archiveList: false,
+    noWorktrees: false,
+    noTrickleUp: false,
     brickAction: null,
     brickName: null,
     withSchema: false,
@@ -93,6 +147,27 @@ function parseCliArgs(argv) {
       options.command = 'uninstall';
     } else if (a === 'upgrade' || a === 'update') {
       options.command = 'upgrade';
+    } else if (a === 'fleet') {
+      options.command = 'fleet';
+      const sub = args[i + 1];
+      if (sub && ['upgrade', 'update', 'status', 'list'].includes(sub)) {
+        options.fleetAction = (sub === 'update' ? 'upgrade' : sub === 'list' ? 'status' : sub);
+        i++;
+      }
+    } else if (a === 'trickle-up' || a === 'trickle') {
+      options.command = 'trickle-up';
+    } else if (a === '--author' && args[i + 1]) {
+      options.author = args[++i];
+    } else if (a === '--main-root' && args[i + 1]) {
+      options.mainRoot = path.resolve(args[++i]);
+    } else if (a === '--accept' && args[i + 1]) {
+      options.acceptTicketId = args[++i];
+    } else if (a === '--archive-list') {
+      options.archiveList = true;
+    } else if (a === '--no-worktrees') {
+      options.noWorktrees = true;
+    } else if (a === '--no-trickle-up') {
+      options.noTrickleUp = true;
     } else if (a === 'organize' || a === 'reorganize' || a === 'organise') {
       options.command = 'organize';
     } else if (a === 'docs:sync' || a === 'docs' || a === 'harvest') {
@@ -304,14 +379,13 @@ async function exportMemory(targetDir, exportDir) {
     '.agents/rules/negative-constraints.md',
     '.agents/rules/brick-governance.md',
     '.agents/rules/docs-living-specs.md',
-    '.agents/skills/start/SKILL.md',
-    '.agents/skills/update-memory/SKILL.md',
-    '.agents/skills/backlog-start/SKILL.md',
+    '.claude/rules/memory-bank.md',
+    '.cursor/rules/memory-bank.mdc',
+    '.github/instructions/memory-bank.instructions.md',
+    ...MANAGED_M_SKILLS.map((sk) => `.agents/skills/${sk}/SKILL.md`),
     '.agents/plugins/memory-bank/plugin.json',
     '.agents/plugins/memory-bank/rules/AGENTS.md',
-    '.agents/plugins/memory-bank/skills/start/SKILL.md',
-    '.agents/plugins/memory-bank/skills/update-memory/SKILL.md',
-    '.agents/plugins/memory-bank/skills/backlog-start/SKILL.md',
+    ...MANAGED_M_SKILLS.map((sk) => `.agents/plugins/memory-bank/skills/${sk}/SKILL.md`),
     'scripts/backlog.mjs',
     'scripts/sync-living-docs.mjs',
     'docs/INDEX.md',
@@ -438,22 +512,38 @@ async function uninstallMemory(targetDir, opts, detected) {
     console.log('  ✓ Removed memory-bank/');
   } catch {}
 
-  // 3. Remove skills: start, update-memory, backlog-start, backlog-plan, context, clear, effort, credits, and usage
-  const skillsToRemove = ['start', 'update-memory', 'backlog-start', 'backlog-plan', 'context', 'clear', 'effort', 'credits', 'usage'];
-  for (const s of skillsToRemove) {
+  // 3. Remove managed m* skills and any legacy unprefixed Memory Bank skills across agent dirs
+  const skillsToRemove = [...MANAGED_M_SKILLS, ...LEGACY_UNPREFIXED_SKILLS];
+  for (const skBase of ['.agents/skills', '.claude/skills', '.cursor/skills', '.github/skills']) {
+    for (const s of skillsToRemove) {
+      const skDir = path.join(targetDir, skBase, s);
+      if (fsSync.existsSync(skDir)) {
+        try {
+          await fs.rm(skDir, { recursive: true, force: true });
+          console.log(`  ✓ Removed ${skBase}/${s}/`);
+        } catch {}
+      }
+    }
     try {
-      await fs.rm(path.join(targetDir, '.agents/skills', s), { recursive: true, force: true });
-      console.log(`  ✓ Removed .agents/skills/${s}/`);
+      const remaining = await fs.readdir(path.join(targetDir, skBase));
+      if (remaining.length === 0) {
+        await fs.rm(path.join(targetDir, skBase), { recursive: true, force: true });
+      }
     } catch {}
   }
 
-  // Clean empty .agents/skills
-  try {
-    const remainingSkills = await fs.readdir(path.join(targetDir, '.agents/skills'));
-    if (remainingSkills.length === 0) {
-      await fs.rm(path.join(targetDir, '.agents/skills'), { recursive: true, force: true });
-    }
-  } catch {}
+  for (const crossRule of [
+    '.claude/rules/memory-bank.md',
+    '.cursor/rules/memory-bank.mdc',
+    '.github/instructions/memory-bank.instructions.md',
+  ]) {
+    try {
+      if (fsSync.existsSync(path.join(targetDir, crossRule))) {
+        await fs.rm(path.join(targetDir, crossRule), { force: true });
+        console.log(`  ✓ Removed ${crossRule}`);
+      }
+    } catch {}
+  }
 
   // 4. Remove rules: infra.md, negative-constraints.md, brick-governance.md, docs-living-specs.md, and progressive-disclosure memory-*.md rules
   for (const r of [
@@ -628,10 +718,14 @@ async function syncMemory(targetDir, opts) {
  * Installs incremental synchronizer, automated git hooks, and package scripts
  */
 async function installSyncAndHooks(targetDir, detected) {
+  const templatesDir = resolveBundledTemplatesDir(pkgRoot);
+
   // 1. Install scripts/sync-memory-context.mjs
-  const syncSrc = path.join(pkgRoot, 'scripts/sync-memory-context.mjs');
+  const syncSrc = fsSync.existsSync(path.join(pkgRoot, 'scripts/sync-memory-context.mjs'))
+    ? path.join(pkgRoot, 'scripts/sync-memory-context.mjs')
+    : path.join(templatesDir, 'scripts/sync-memory-context.mjs');
   const syncDest = path.join(targetDir, 'scripts/sync-memory-context.mjs');
-  if (path.resolve(syncSrc) !== path.resolve(syncDest) && !detected.isSelfRepo) {
+  if (fsSync.existsSync(syncSrc) && path.resolve(syncSrc) !== path.resolve(syncDest) && !detected.isSelfRepo) {
     await fs.mkdir(path.dirname(syncDest), { recursive: true });
     await fs.copyFile(syncSrc, syncDest);
     await fs.chmod(syncDest, 0o755);
@@ -645,7 +739,7 @@ async function installSyncAndHooks(targetDir, detected) {
   try {
     await fs.access(gitHooksDir);
     const postCommitHookPath = path.join(gitHooksDir, 'post-commit');
-    const hookTemplate = path.join(pkgRoot, 'templates/git/hooks/post-commit.tpl');
+    const hookTemplate = path.join(templatesDir, 'git/hooks/post-commit.tpl');
     const hookContent = await fs.readFile(hookTemplate, 'utf8');
 
     let shouldWriteHook = true;
@@ -670,9 +764,11 @@ async function installSyncAndHooks(targetDir, detected) {
   } catch {}
 
   // 3. Install scripts/backlog.mjs
-  const backlogSrc = path.join(pkgRoot, 'templates/scripts/backlog.mjs');
+  const backlogSrc = fsSync.existsSync(path.join(templatesDir, 'scripts/backlog.mjs'))
+    ? path.join(templatesDir, 'scripts/backlog.mjs')
+    : path.join(pkgRoot, 'scripts/backlog.mjs');
   const backlogDest = path.join(targetDir, 'scripts/backlog.mjs');
-  if (path.resolve(backlogSrc) !== path.resolve(backlogDest) && !detected.isSelfRepo) {
+  if (fsSync.existsSync(backlogSrc) && path.resolve(backlogSrc) !== path.resolve(backlogDest) && !detected.isSelfRepo) {
     await fs.mkdir(path.dirname(backlogDest), { recursive: true });
     await fs.copyFile(backlogSrc, backlogDest);
     await fs.chmod(backlogDest, 0o755);
@@ -682,36 +778,45 @@ async function installSyncAndHooks(targetDir, detected) {
   }
 
   // 4. Install docs/BACKLOG_GUIDE.md, docs/PLANNING_GUIDE.md, docs/BRICK_ARCHITECTURE_GUIDE.md, and .agents/rules/brick-governance.md
-  const guideSrc = path.join(pkgRoot, 'templates/docs/BACKLOG_GUIDE.md');
+  const guideSrc = path.join(templatesDir, 'docs/BACKLOG_GUIDE.md');
   const guideDest = path.join(targetDir, 'docs/BACKLOG_GUIDE.md');
   await fs.mkdir(path.dirname(guideDest), { recursive: true });
   await fs.copyFile(guideSrc, guideDest);
   console.log('  ✓ Installed docs/BACKLOG_GUIDE.md (decoupled backlog guide)');
 
-  const planGuideSrc = path.join(pkgRoot, 'templates/docs/PLANNING_GUIDE.md');
+  const creditsGuideSrc = path.join(templatesDir, 'docs/CREDITS_CHEATSHEET.md');
+  const creditsGuideDest = path.join(targetDir, 'docs/CREDITS_CHEATSHEET.md');
+  if (fsSync.existsSync(creditsGuideSrc)) {
+    await fs.copyFile(creditsGuideSrc, creditsGuideDest);
+    console.log('  ✓ Installed docs/CREDITS_CHEATSHEET.md (AGY 3-family model & Q/C ROI cheat sheet)');
+  }
+
+  const planGuideSrc = path.join(templatesDir, 'docs/PLANNING_GUIDE.md');
   const planGuideDest = path.join(targetDir, 'docs/PLANNING_GUIDE.md');
   await fs.copyFile(planGuideSrc, planGuideDest);
   console.log('  ✓ Installed docs/PLANNING_GUIDE.md (3-artifact planning mode guide)');
 
-  const brickGuideSrc = path.join(pkgRoot, 'templates/docs/BRICK_ARCHITECTURE_GUIDE.md');
+  const brickGuideSrc = path.join(templatesDir, 'docs/BRICK_ARCHITECTURE_GUIDE.md');
   const brickGuideDest = path.join(targetDir, 'docs/BRICK_ARCHITECTURE_GUIDE.md');
   await fs.copyFile(brickGuideSrc, brickGuideDest);
   console.log('  ✓ Installed docs/BRICK_ARCHITECTURE_GUIDE.md (3-tier pluggable UX/UI & brick architecture guide)');
 
-  const brickGovSrc = path.join(pkgRoot, 'templates/rules/brick-governance.md.tpl');
+  const brickGovSrc = path.join(templatesDir, 'rules/brick-governance.md.tpl');
   const brickGovDest = path.join(targetDir, '.agents/rules/brick-governance.md');
   await fs.mkdir(path.dirname(brickGovDest), { recursive: true });
   await fs.copyFile(brickGovSrc, brickGovDest);
   console.log('  ✓ Installed .agents/rules/brick-governance.md (3-tier pluggable UX/UI & brick governance rule)');
 
-  const docsRuleSrc = path.join(pkgRoot, 'templates/rules/docs-living-specs.md.tpl');
+  const docsRuleSrc = path.join(templatesDir, 'rules/docs-living-specs.md.tpl');
   const docsRuleDest = path.join(targetDir, '.agents/rules/docs-living-specs.md');
   await fs.copyFile(docsRuleSrc, docsRuleDest);
   console.log('  ✓ Installed .agents/rules/docs-living-specs.md (canonical living docs progressive disclosure rule)');
 
-  const livingDocsScriptSrc = path.join(pkgRoot, 'templates/scripts/sync-living-docs.mjs');
+  const livingDocsScriptSrc = fsSync.existsSync(path.join(templatesDir, 'scripts/sync-living-docs.mjs'))
+    ? path.join(templatesDir, 'scripts/sync-living-docs.mjs')
+    : path.join(pkgRoot, 'scripts/sync-living-docs.mjs');
   const livingDocsScriptDest = path.join(targetDir, 'scripts/sync-living-docs.mjs');
-  if (path.resolve(livingDocsScriptSrc) !== path.resolve(livingDocsScriptDest) && !detected.isSelfRepo) {
+  if (fsSync.existsSync(livingDocsScriptSrc) && path.resolve(livingDocsScriptSrc) !== path.resolve(livingDocsScriptDest) && !detected.isSelfRepo) {
     await fs.mkdir(path.dirname(livingDocsScriptDest), { recursive: true });
     await fs.copyFile(livingDocsScriptSrc, livingDocsScriptDest);
     await fs.chmod(livingDocsScriptDest, 0o755);
@@ -726,7 +831,7 @@ async function installSyncAndHooks(targetDir, detected) {
     await fs.access(backlogJsonDest);
     console.log('  ↷ Preserved existing docs/backlog.json');
   } catch {
-    const backlogTpl = path.join(pkgRoot, 'templates/docs/backlog.json.tpl');
+    const backlogTpl = path.join(templatesDir, 'docs/backlog.json.tpl');
     let tplContent = await fs.readFile(backlogTpl, 'utf8');
     tplContent = tplContent
       .replaceAll('{{PROJECT_NAME}}', detected.name || 'project')
@@ -735,20 +840,54 @@ async function installSyncAndHooks(targetDir, detected) {
     console.log('  ✓ Created docs/backlog.json (local task store)');
   }
 
-  // 6. Install .agents/skills/ (and global ~/.gemini/config/skills/ if present) for backlog & credit/context controls
-  const allManagedSkills = ['start', 'backlog-start', 'backlog-plan', 'context', 'clear', 'effort', 'credits', 'usage'];
+  // 6. Install all 11 self-contained m* skills into .agents/skills/ (and detected Claude/Cursor/Copilot skill dirs + global Antigravity config)
   const globalSkillsRoot = path.join(process.env.HOME || process.env.USERPROFILE || '', '.gemini', 'config', 'skills');
   const hasGlobalConfig = fsSync.existsSync(path.join(process.env.HOME || process.env.USERPROFILE || '', '.gemini', 'config'));
-  for (const skName of allManagedSkills) {
-    const skSrc = path.join(pkgRoot, 'skills', skName, 'SKILL.md');
-    const skDest = path.join(targetDir, '.agents/skills', skName, 'SKILL.md');
-    await fs.mkdir(path.dirname(skDest), { recursive: true });
-    await fs.copyFile(skSrc, skDest);
+  const harnesses = detectAgentHarnesses(targetDir);
+
+  if (!detected.isSelfRepo) {
+    for (const legacyName of LEGACY_UNPREFIXED_SKILLS) {
+      const legacyDir = path.join(targetDir, '.agents/skills', legacyName);
+      if (fsSync.existsSync(legacyDir)) {
+        try {
+          await fs.rm(legacyDir, { recursive: true, force: true });
+          console.log(`  ✓ Migrated legacy skill folder: .agents/skills/${legacyName}/ -> m*`);
+        } catch {}
+      }
+    }
+  }
+
+  for (const skName of MANAGED_M_SKILLS) {
+    const skDirCandidate = fsSync.existsSync(path.join(pkgRoot, 'skills', skName, 'SKILL.md'))
+      ? path.join(pkgRoot, 'skills', skName)
+      : (skName === 'minit' && fsSync.existsSync(path.join(pkgRoot, 'SKILL.md')) ? pkgRoot : null);
+    if (!skDirCandidate) continue;
+
+    const skDestDir = path.join(targetDir, '.agents/skills', skName);
+    if (path.resolve(skDirCandidate) !== path.resolve(skDestDir)) {
+      await copyDirRecursive(skDirCandidate, skDestDir);
+    }
+    if (harnesses.claude && fsSync.existsSync(path.join(targetDir, '.claude'))) {
+      const claudeDest = path.join(targetDir, '.claude/skills', skName);
+      if (path.resolve(skDirCandidate) !== path.resolve(claudeDest)) {
+        await copyDirRecursive(skDirCandidate, claudeDest);
+      }
+    }
+    if (harnesses.cursor && fsSync.existsSync(path.join(targetDir, '.cursor'))) {
+      const cursorDest = path.join(targetDir, '.cursor/skills', skName);
+      if (path.resolve(skDirCandidate) !== path.resolve(cursorDest)) {
+        await copyDirRecursive(skDirCandidate, cursorDest);
+      }
+    }
+    if (harnesses.copilot && fsSync.existsSync(path.join(targetDir, '.github/skills'))) {
+      const ghDest = path.join(targetDir, '.github/skills', skName);
+      if (path.resolve(skDirCandidate) !== path.resolve(ghDest)) {
+        await copyDirRecursive(skDirCandidate, ghDest);
+      }
+    }
     if (hasGlobalConfig) {
       try {
-        const globalDest = path.join(globalSkillsRoot, skName, 'SKILL.md');
-        await fs.mkdir(path.dirname(globalDest), { recursive: true });
-        await fs.copyFile(skSrc, globalDest);
+        await copyDirRecursive(skDirCandidate, path.join(globalSkillsRoot, skName));
       } catch {}
     }
     console.log(`  ✓ Installed skill: ${skName} (/${skName})`);
@@ -983,8 +1122,10 @@ async function initMemory(targetDir, opts, detected) {
 
   console.log(`\n🚀 Bootstrapping Memory Bank files into: ${destRoot}`);
 
+  const templatesDir = resolveBundledTemplatesDir(pkgRoot);
+
   async function processTemplate(srcRel, destRel) {
-    const srcPath = path.join(pkgRoot, 'templates', srcRel);
+    const srcPath = path.join(templatesDir, srcRel);
     const destPath = path.join(destRoot, destRel);
 
     if (!opts.force) {
@@ -1005,37 +1146,42 @@ async function initMemory(targetDir, opts, detected) {
   }
 
   async function copySkill(skillName) {
-    const srcSkill = path.join(pkgRoot, 'skills', skillName, 'SKILL.md');
-    const destSkill = opts.asPlugin
-      ? path.join(destRoot, 'skills', skillName, 'SKILL.md')
-      : path.join(targetDir, '.agents/skills', skillName, 'SKILL.md');
+    const srcSkillDir = fsSync.existsSync(path.join(pkgRoot, 'skills', skillName, 'SKILL.md'))
+      ? path.join(pkgRoot, 'skills', skillName)
+      : (skillName === 'minit' && fsSync.existsSync(path.join(pkgRoot, 'SKILL.md')) ? pkgRoot : null);
+    if (!srcSkillDir) return;
+    const destSkillDir = opts.asPlugin
+      ? path.join(destRoot, 'skills', skillName)
+      : path.join(targetDir, '.agents/skills', skillName);
 
-    let content = await fs.readFile(srcSkill, 'utf8');
-    await fs.mkdir(path.dirname(destSkill), { recursive: true });
-    await fs.writeFile(destSkill, content, 'utf8');
+    if (path.resolve(srcSkillDir) !== path.resolve(destSkillDir)) {
+      await copyDirRecursive(srcSkillDir, destSkillDir);
+    }
     console.log(`  ✓ Installed skill: ${skillName}`);
   }
 
   if (opts.asPlugin) {
-    const manifestSrc = path.join(pkgRoot, 'plugin.json');
+    const manifestSrc = fsSync.existsSync(path.join(pkgRoot, 'plugin.json'))
+      ? path.join(pkgRoot, 'plugin.json')
+      : path.join(pkgRoot, 'assets', 'plugin.json');
     await fs.mkdir(destRoot, { recursive: true });
-    await fs.copyFile(manifestSrc, path.join(destRoot, 'plugin.json'));
-    console.log('  ✓ Installed plugin.json');
+    if (fsSync.existsSync(manifestSrc)) {
+      await fs.copyFile(manifestSrc, path.join(destRoot, 'plugin.json'));
+      console.log('  ✓ Installed plugin.json');
+    }
 
-    const rulesSrc = path.join(pkgRoot, 'rules/AGENTS.md');
-    await fs.mkdir(path.join(destRoot, 'rules'), { recursive: true });
-    await fs.copyFile(rulesSrc, path.join(destRoot, 'rules/AGENTS.md'));
-    console.log('  ✓ Installed rules/AGENTS.md');
+    const rulesSrc = fsSync.existsSync(path.join(pkgRoot, 'rules/AGENTS.md'))
+      ? path.join(pkgRoot, 'rules/AGENTS.md')
+      : path.join(pkgRoot, 'assets/rules/AGENTS.md');
+    if (fsSync.existsSync(rulesSrc)) {
+      await fs.mkdir(path.join(destRoot, 'rules'), { recursive: true });
+      await fs.copyFile(rulesSrc, path.join(destRoot, 'rules/AGENTS.md'));
+      console.log('  ✓ Installed rules/AGENTS.md');
+    }
 
-    await copySkill('start');
-    await copySkill('update-memory');
-    await copySkill('backlog-start');
-    await copySkill('backlog-plan');
-    await copySkill('context');
-    await copySkill('clear');
-    await copySkill('effort');
-    await copySkill('credits');
-    await copySkill('usage');
+    for (const sk of MANAGED_M_SKILLS) {
+      await copySkill(sk);
+    }
   } else {
     await processTemplate('AGENTS.md.tpl', 'AGENTS.md');
     await processTemplate('rules/infra.md.tpl', '.agents/rules/infra.md');
@@ -1047,19 +1193,9 @@ async function initMemory(targetDir, opts, detected) {
     await processTemplate('memory-bank/activeContext.md.tpl', 'memory-bank/activeContext.md');
     await processTemplate('memory-bank/progress.md.tpl', 'memory-bank/progress.md');
 
-    await copySkill('start');
-    await copySkill('update-memory');
-    await copySkill('backlog-start');
-    await copySkill('backlog-plan');
-    await copySkill('context');
-    await copySkill('clear');
-    await copySkill('effort');
-    await copySkill('credits');
-    await copySkill('usage');
-
     const linterSrc = path.join(pkgRoot, 'scripts/lint-memory.mjs');
     const linterDest = path.join(targetDir, 'scripts/lint-memory.mjs');
-    if (path.resolve(linterSrc) !== path.resolve(linterDest) && !detected.isSelfRepo) {
+    if (fsSync.existsSync(linterSrc) && path.resolve(linterSrc) !== path.resolve(linterDest) && !detected.isSelfRepo) {
       await fs.mkdir(path.dirname(linterDest), { recursive: true });
       await fs.copyFile(linterSrc, linterDest);
       await fs.chmod(linterDest, 0o755);
@@ -1146,69 +1282,26 @@ async function upgradeMemory(targetDir, opts, detected) {
     if (titleMatch) projectTitle = titleMatch[1].trim();
   } catch {}
 
-  // 2. Detect Health Probe from .agents/skills/start/SKILL.md
+  // 2. Detect Health Probe from .agents/skills/{mstart,start}/SKILL.md
   let healthProbe = `curl -s http://localhost:${detected.port}/health || true`;
-  const startSkillPath = path.join(targetDir, '.agents/skills/start/SKILL.md');
-  try {
-    const startContent = await fs.readFile(startSkillPath, 'utf8');
-    const curlMatch = startContent.match(/curl\s+[^`)\n]+/);
-    if (curlMatch) {
-      healthProbe = curlMatch[0].trim().replace(/[)\`]+$/, '');
-    }
-  } catch {}
+  for (const candSkill of ['mstart', 'start']) {
+    const startSkillPath = path.join(targetDir, '.agents/skills', candSkill, 'SKILL.md');
+    try {
+      const startContent = await fs.readFile(startSkillPath, 'utf8');
+      const curlMatch = startContent.match(/curl\s+[^`)\n]+/);
+      if (curlMatch) {
+        healthProbe = curlMatch[0].trim().replace(/[)\`]+$/, '');
+        break;
+      }
+    } catch {}
+  }
 
   console.log(`  ✓ Detected project title: "${projectTitle}"`);
   console.log(`  ✓ Detected health probe: \`${healthProbe}\``);
 
-  // 3. Upgrade .agents/skills/update-memory/SKILL.md
-  const upgradedSkill = `---
-name: update-memory
-description: Memory synchronization workflow triggered via /update-memory or after major milestones.
----
+  const templatesDir = resolveBundledTemplatesDir(pkgRoot);
 
-# ${projectTitle} Memory Synchronization & Continuous Cycle (\`/update-memory\`)
-
-When \`/update-memory\` is triggered or a major milestone/task completes:
-
-### Phase 1: Close & Synchronize Current Session
-1. Auto-sync recent git commit history, repo paths, API keys, MCP configs & customizations into context:
-   \`\`\`bash
-   node scripts/sync-memory-context.mjs
-   \`\`\`
-2. Review all changes made in the working branch (\`git status -s\` and \`git diff --stat\`) and any active production or staging deployments.
-3. Refresh the Review pane backlog artifacts:
-   \`\`\`bash
-   node scripts/backlog.mjs render
-   \`\`\`
-4. Update \`memory-bank/progress.md\` and \`memory-bank/activeContext.md\` as a **passive observer**:
-   - Record high-level completed milestones and technical decisions made during this session.
-   - Cross-reference active tickets in \`docs/backlog.json\` and resolved bugs in \`docs/BUG_FIX_RECORDS.md\`.
-   - **Do NOT** conduct active ticket management or task tracking inside \`memory-bank/*.md\`.
-5. Verify that every file in \`memory-bank/*.md\` remains strictly **under 150 lines** (per Operational Best Practice #3). If any file approaches 150 lines, split deeper domain sections into a dedicated \`memory-bank/<topic>.md\` file and link via \`@[Topic](memory-bank/<topic>.md)\`.
-6. Verify that no Tier 2 infrastructure invariants (\`.agents/rules/infra.md\` and \`memory-bank/infrastructureInvariants.md\`) were violated or modified without cross-cluster alignment.
-7. Commit and push memory updates to Git with a conventional commit message (e.g. \`docs(memory-bank): sync session state and close milestone\`).
-
-### Phase 2: Explicit Auto-Start & New Session Initialization
-Immediately after closing the previous session, initialize the new working cycle without requiring the user to invoke \`/start\` manually:
-8. Re-anchor context by re-reading \`memory-bank/activeContext.md\` and \`memory-bank/progress.md\` to identify the next priority tasks.
-9. Check working tree cleanliness (\`git status -s\`) and head commit (\`git log -n 1 --oneline\`).
-10. Run a live non-invasive health check against the production backend:
-   \`\`\`bash
-   ${healthProbe}
-   \`\`\`
-11. Explicitly output the new active session status banner to the user:
-    - 🟢 **New Session Cycle Initialized**
-    - **Current Phase**: [Current project phase from activeContext.md]
-    - **Immediate Focus**: [Top pending task / feature / bug in progress]
-    - **Proposed Next Action**: [Concrete first step ready for execution + recommended \`/effort\` tier & \`/plan\` gate]
-    - **💡 Credit Hygiene**: Run \`/start\` now (which automatically executes \`/clear\` & \`/compact\` pre-flight) to prune completed session history, \`/context\` to inspect active rules, \`/effort\` to throttle reasoning on routine tasks, and \`/credits\` · \`/usage\` (with the Google One / Antigravity **Overage Toggle disabled**).
-`;
-  const updateSkillDest = path.join(targetDir, '.agents/skills/update-memory/SKILL.md');
-  await fs.mkdir(path.dirname(updateSkillDest), { recursive: true });
-  await fs.writeFile(updateSkillDest, upgradedSkill, 'utf8');
-  console.log('  ✓ Upgraded .agents/skills/update-memory/SKILL.md (2-phase continuous lifecycle)');
-
-  // 4. Upgrade Operational Mandates in AGENTS.md and enforce < 50 lines Progressive Disclosure root architecture
+  // 3. Upgrade Operational Mandates in AGENTS.md and enforce < 50 lines Progressive Disclosure root architecture
   if (agentsContent) {
     let customSection = '';
     const customIdx = agentsContent.indexOf('### PROJECT_CUSTOM_DIRECTIVES');
@@ -1216,7 +1309,7 @@ Immediately after closing the previous session, initialize the new working cycle
       customSection = '\n' + agentsContent.slice(customIdx).trim() + '\n';
     }
 
-    const tplPath = path.join(pkgRoot, 'templates/AGENTS.md.tpl');
+    const tplPath = path.join(templatesDir, 'AGENTS.md.tpl');
     let cleanAgents = await fs.readFile(tplPath, 'utf8');
     const replacements = {
       '{{PROJECT_NAME}}': projectTitle,
@@ -1403,6 +1496,485 @@ async function organizeRepo(targetDir, opts, detected) {
   return orgResult;
 }
 
+/**
+ * Enumerate Main + all Linked Git Worktrees for a repository (FEAT-141)
+ */
+function listRepoWorktrees(repoDir) {
+  const results = [];
+  try {
+    const resolvedRoot = fsSync.existsSync(repoDir) ? fsSync.realpathSync(path.resolve(repoDir)) : path.resolve(repoDir);
+    const wtOut = execSync('git worktree list --porcelain', {
+      cwd: resolvedRoot,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore']
+    });
+    let current = null;
+    for (const line of wtOut.split('\n')) {
+      if (line.startsWith('worktree ')) {
+        if (current) results.push(current);
+        const rawPath = line.slice('worktree '.length).trim();
+        const realPath = fsSync.existsSync(rawPath) ? fsSync.realpathSync(rawPath) : path.resolve(rawPath);
+        current = {
+          path: realPath,
+          branch: 'detached',
+          head: '',
+          isMain: results.length === 0
+        };
+      } else if (line.startsWith('HEAD ') && current) {
+        current.head = line.slice('HEAD '.length).trim().slice(0, 7);
+      } else if (line.startsWith('branch refs/heads/') && current) {
+        current.branch = line.slice('branch refs/heads/'.length).trim();
+      }
+    }
+    if (current) results.push(current);
+  } catch {}
+  return results;
+}
+
+/**
+ * Shared Memory Bank files eligible for upstream Trickle-Up Fix Harvesting (FEAT-142)
+ */
+const TRICKLE_UP_FILE_MAP = [
+  { downstream: 'scripts/backlog.mjs', upstreamTargets: ['scripts/backlog.mjs', 'templates/scripts/backlog.mjs'] },
+  { downstream: 'scripts/sync-memory-context.mjs', upstreamTargets: ['scripts/sync-memory-context.mjs', 'templates/scripts/sync-memory-context.mjs'] },
+  { downstream: 'scripts/lint-memory.mjs', upstreamTargets: ['scripts/lint-memory.mjs'] },
+  { downstream: 'scripts/sync-living-docs.mjs', upstreamTargets: ['scripts/sync-living-docs.mjs', 'templates/scripts/sync-living-docs.mjs'] },
+  { downstream: '.agents/skills/minit/SKILL.md', upstreamTargets: ['skills/minit/SKILL.md', '.agents/skills/minit/SKILL.md'] },
+  { downstream: '.agents/skills/mbacklog/SKILL.md', upstreamTargets: ['skills/mbacklog/SKILL.md', '.agents/skills/mbacklog/SKILL.md'] },
+  { downstream: '.agents/skills/mplan/SKILL.md', upstreamTargets: ['skills/mplan/SKILL.md', '.agents/skills/mplan/SKILL.md'] },
+  { downstream: '.agents/skills/msprint/SKILL.md', upstreamTargets: ['skills/msprint/SKILL.md', '.agents/skills/msprint/SKILL.md'] },
+  { downstream: '.agents/skills/mcontext/SKILL.md', upstreamTargets: ['skills/mcontext/SKILL.md', '.agents/skills/mcontext/SKILL.md'] },
+  { downstream: '.agents/rules/brick-governance.md', upstreamTargets: ['.agents/rules/brick-governance.md', 'templates/rules/brick-governance.md.tpl'] },
+  { downstream: '.agents/rules/docs-living-specs.md', upstreamTargets: ['.agents/rules/docs-living-specs.md', 'templates/rules/docs-living-specs.md.tpl'] }
+];
+
+function resolveDownstreamFixAuthor(projectDir, relFile, explicitAuthor = null) {
+  if (explicitAuthor && String(explicitAuthor).trim()) {
+    const handle = String(explicitAuthor).trim();
+    const isTrusted = /^(johnny-saigon|johnny_saigon|jbb(@.*)?|jbouquet@gmail\.com)$/i.test(handle);
+    return { author: handle, email: '', commitHash: '', commitMsg: '', isTrustedJohnnySaigon: isTrusted };
+  }
+  let authorName = '';
+  let authorEmail = '';
+  let commitHash = '';
+  let commitMsg = '';
+  let remoteUrl = '';
+  try {
+    const logOut = execSync(`git log -n 1 --format="%an|%ae|%h|%s" -- "${relFile}"`, {
+      cwd: projectDir,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore']
+    }).trim();
+    if (logOut) {
+      const parts = logOut.split('|');
+      authorName = (parts[0] || '').trim();
+      authorEmail = (parts[1] || '').trim();
+      commitHash = (parts[2] || '').trim();
+      commitMsg = (parts[3] || '').trim();
+    }
+  } catch {}
+  if (!authorName) {
+    try {
+      authorName = execSync('git config user.name', { cwd: projectDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+      authorEmail = execSync('git config user.email', { cwd: projectDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    } catch {}
+  }
+  try {
+    remoteUrl = execSync('git remote get-url origin', { cwd: projectDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  } catch {}
+
+  const identityBlob = `${authorName} ${authorEmail} ${remoteUrl}`.toLowerCase();
+  const isTrustedJohnnySaigon =
+    identityBlob.includes('johnny-saigon') ||
+    identityBlob.includes('johnny_saigon') ||
+    identityBlob.includes('jbouquet@gmail.com') ||
+    /\bjbb@/.test(identityBlob);
+
+  return {
+    author: authorName || authorEmail || 'external-contributor',
+    email: authorEmail,
+    commitHash,
+    commitMsg,
+    isTrustedJohnnySaigon
+  };
+}
+
+/**
+ * Archive every accepted trickle-up fix as a timestamped unified .patch + .meta.json
+ * inside docs/trickle-up/archive/ so upstream overwrites are always auditable & reversible.
+ */
+function archiveTrickleUpFix({ mainRoot, projectName, sourceProject, relFile, upstreamTargets, author, email, mode, prevPath, nextPath, ticketId = null }) {
+  const archiveDir = path.join(mainRoot, 'docs', 'trickle-up', 'archive');
+  fsSync.mkdirSync(archiveDir, { recursive: true });
+  const ts = new Date().toISOString().replace(/[:.]/g, '-').replace('T', '_').slice(0, 19);
+  const safeProj = String(projectName || 'downstream').replace(/[^a-zA-Z0-9_-]+/g, '-');
+  const safeFile = path.basename(relFile || 'file').replace(/[^a-zA-Z0-9._-]+/g, '-');
+  const baseName = `${ts}_${safeProj}_${safeFile}`;
+  const patchPath = path.join(archiveDir, `${baseName}.patch`);
+  const metaPath = path.join(archiveDir, `${baseName}.meta.json`);
+
+  let diffText = '';
+  try {
+    if (prevPath && nextPath && fsSync.existsSync(prevPath) && fsSync.existsSync(nextPath)) {
+      diffText = execSync(`diff -u "${prevPath}" "${nextPath}" || true`, {
+        encoding: 'utf8',
+        maxBuffer: 4 * 1024 * 1024
+      });
+    }
+  } catch {}
+  fsSync.writeFileSync(
+    patchPath,
+    diffText || `# Trickled-up fix archive (${mode}) from ${projectName}: ${relFile}\n`,
+    'utf8'
+  );
+
+  const meta = {
+    archivedAt: new Date().toISOString(),
+    mode,
+    ticketId,
+    projectName,
+    sourceProject,
+    relFile,
+    upstreamTargets: upstreamTargets || [],
+    author,
+    email: email || '',
+    patchFile: path.relative(mainRoot, patchPath)
+  };
+  fsSync.writeFileSync(metaPath, JSON.stringify(meta, null, 2) + '\n', 'utf8');
+  return {
+    patchRel: path.relative(mainRoot, patchPath),
+    metaRel: path.relative(mainRoot, metaPath)
+  };
+}
+
+function listTrickleUpArchives(mainRoot = pkgRoot) {
+  const resolvedMain = path.resolve(mainRoot);
+  const archiveDir = path.join(resolvedMain, 'docs', 'trickle-up', 'archive');
+  if (!fsSync.existsSync(archiveDir)) {
+    console.log(`\n📦 No trickle-up archives found yet at ${archiveDir}.\n`);
+    return [];
+  }
+  const metas = fsSync.readdirSync(archiveDir).filter(f => f.endsWith('.meta.json')).sort().reverse();
+  if (metas.length === 0) {
+    console.log(`\n📦 Trickle-up archive directory is empty (${archiveDir}).\n`);
+    return [];
+  }
+  console.log(`\n📦 Trickle-Up Archive History (${metas.length} entries in docs/trickle-up/archive/):\n`);
+  const entries = [];
+  for (const mFile of metas) {
+    try {
+      const m = JSON.parse(fsSync.readFileSync(path.join(archiveDir, mFile), 'utf8'));
+      entries.push(m);
+      console.log(`  • [${m.archivedAt}] (${m.mode}${m.ticketId ? ` · ${m.ticketId}` : ''}) ${m.projectName}:${m.relFile} by @${m.author} -> ${m.patchFile}`);
+    } catch {}
+  }
+  console.log('');
+  return entries;
+}
+
+/**
+ * Harvest trickled-up fixes from any downstream project or linked worktree (FEAT-142):
+ * - If author belongs to GitHub user `johnny-saigon` -> auto-accept + archive patch in docs/trickle-up/archive/
+ * - If author is someone else -> hold & notify via a high-priority TO DO ticket in Main Memory Bank docs/backlog.json
+ */
+async function harvestTrickleUpFixes(projectDir, opts = {}) {
+  const mainRoot = path.resolve(opts.mainRoot || pkgRoot);
+  const resolvedSource = fsSync.existsSync(projectDir) ? fsSync.realpathSync(path.resolve(projectDir)) : path.resolve(projectDir);
+  const resolvedMain = fsSync.existsSync(mainRoot) ? fsSync.realpathSync(mainRoot) : mainRoot;
+  if (resolvedSource === resolvedMain) {
+    return { autoAccepted: [], notifiedTickets: [] };
+  }
+
+  const projectName = path.basename(resolvedSource);
+  const explicitMode = Boolean(opts.explicitTrickleUp);
+  const autoAccepted = [];
+  const notifiedTickets = [];
+
+  for (const mapping of TRICKLE_UP_FILE_MAP) {
+    const dsPath = path.join(resolvedSource, mapping.downstream);
+    const primaryUpPath = path.join(resolvedMain, mapping.upstreamTargets[0]);
+    if (!fsSync.existsSync(dsPath) || !fsSync.existsSync(primaryUpPath)) continue;
+
+    let dsBuf, upBuf, dsStat, upStat;
+    try {
+      dsBuf = fsSync.readFileSync(dsPath);
+      upBuf = fsSync.readFileSync(primaryUpPath);
+      if (dsBuf.equals(upBuf)) continue;
+      dsStat = fsSync.statSync(dsPath);
+      upStat = fsSync.statSync(primaryUpPath);
+    } catch {
+      continue;
+    }
+
+    if (!explicitMode && dsStat.mtimeMs <= upStat.mtimeMs + 1000) {
+      continue;
+    }
+
+    const authorInfo = resolveDownstreamFixAuthor(resolvedSource, mapping.downstream, opts.author);
+    if (!explicitMode && /^chore\(memory(-bank)?\): upgrade/i.test(authorInfo.commitMsg || '')) {
+      continue;
+    }
+
+    if (authorInfo.isTrustedJohnnySaigon) {
+      const archived = archiveTrickleUpFix({
+        mainRoot: resolvedMain,
+        projectName,
+        sourceProject: resolvedSource,
+        relFile: mapping.downstream,
+        upstreamTargets: mapping.upstreamTargets,
+        author: authorInfo.author,
+        email: authorInfo.email,
+        mode: 'auto-accepted',
+        prevPath: primaryUpPath,
+        nextPath: dsPath
+      });
+      for (const upRel of mapping.upstreamTargets) {
+        const upFull = path.join(resolvedMain, upRel);
+        fsSync.mkdirSync(path.dirname(upFull), { recursive: true });
+        fsSync.writeFileSync(upFull, dsBuf);
+      }
+      autoAccepted.push({
+        relFile: mapping.downstream,
+        project: projectName,
+        author: authorInfo.author,
+        targets: mapping.upstreamTargets,
+        archivePatch: archived.patchRel,
+        archiveMeta: archived.metaRel
+      });
+      console.log(`  ⬆️  TRICKLE-UP AUTO-ACCEPTED (owner: johnny-saigon): ${mapping.downstream} from ${projectName} → Main Memory Bank (archived: ${archived.patchRel})`);
+    } else {
+      const mainBacklogPath = path.join(resolvedMain, 'docs', 'backlog.json');
+      if (fsSync.existsSync(mainBacklogPath)) {
+        try {
+          const bj = JSON.parse(fsSync.readFileSync(mainBacklogPath, 'utf8'));
+          if (!Array.isArray(bj.tasks)) bj.tasks = [];
+          const notifTitle = `🔔 Review Trickled-Up Fix from @${authorInfo.author} in ${projectName}: ${mapping.downstream}`;
+          let ticket = bj.tasks.find(t => t.status !== 'done' && t.title === notifTitle);
+          if (!ticket) {
+            const maxNum = bj.tasks.reduce((max, t) => {
+              const m = String(t.id || '').match(/^FEAT-(\d+)$/i);
+              return m ? Math.max(max, parseInt(m[1], 10)) : max;
+            }, 100);
+            const newId = `FEAT-${maxNum + 1}`;
+            const attachDir = path.join(resolvedMain, 'docs', 'attachments', newId);
+            fsSync.mkdirSync(attachDir, { recursive: true });
+            const candidateCopy = path.join(attachDir, path.basename(mapping.downstream));
+            fsSync.writeFileSync(candidateCopy, dsBuf);
+            const patchPath = path.join(attachDir, 'proposed-fix.patch');
+            let diffText = '';
+            try {
+              diffText = execSync(`diff -u "${primaryUpPath}" "${dsPath}" || true`, { encoding: 'utf8', maxBuffer: 2 * 1024 * 1024 });
+            } catch {}
+            fsSync.writeFileSync(patchPath, diffText || `# Divergent file candidate from ${projectName}: ${mapping.downstream}\n`, 'utf8');
+
+            const relPatch = path.relative(resolvedMain, patchPath);
+            const relCand = path.relative(resolvedMain, candidateCopy);
+            ticket = {
+              id: newId,
+              type: 'feature',
+              title: notifTitle,
+              status: 'todo',
+              priority: 'high',
+              components: [...mapping.upstreamTargets],
+              attachments: [relPatch, relCand],
+              description: `External contributor @${authorInfo.author}${authorInfo.email ? ` (${authorInfo.email})` : ''} modified ${mapping.downstream} in ${projectName} (${resolvedSource}). Held for review (non-johnny-saigon author). Approve via: node bin/cli.mjs trickle-up --accept ${newId}`,
+              spec: `Review proposed patch at ${relPatch} and accept via node bin/cli.mjs trickle-up --accept ${newId}`,
+              acceptanceCriteria: [
+                `Inspect trickled-up diff from @${authorInfo.author} in ${relPatch}`,
+                `Approve via "node bin/cli.mjs trickle-up --accept ${newId}" or close if rejected`
+              ],
+              actionItems: [
+                {
+                  id: `${newId}-ACT-1`,
+                  text: `Review trickled-up fix from @${authorInfo.author} (${relPatch}) and approve or reject`,
+                  owner: 'user',
+                  done: false
+                }
+              ],
+              trickleUp: {
+                sourceProject: resolvedSource,
+                projectName,
+                relFile: mapping.downstream,
+                upstreamTargets: mapping.upstreamTargets,
+                author: authorInfo.author,
+                email: authorInfo.email,
+                candidatePath: relCand,
+                patchPath: relPatch,
+                detectedAt: new Date().toISOString()
+              },
+              createdAt: new Date().toISOString()
+            };
+            bj.tasks.push(ticket);
+            bj.lastUpdated = new Date().toISOString();
+            fsSync.writeFileSync(mainBacklogPath, JSON.stringify(bj, null, 2) + '\n', 'utf8');
+            try {
+              execSync('node scripts/backlog.mjs render', { cwd: resolvedMain, stdio: 'ignore' });
+            } catch {}
+          }
+          notifiedTickets.push(ticket);
+          console.log(`  🔔 TRICKLE-UP HELD FOR REVIEW (external author @${authorInfo.author}): Created TO DO notification ticket [${ticket.id}] in Main Memory Bank backlog!`);
+        } catch (err) {
+          console.warn(`  ⚠️ Failed to create trickle-up notification ticket: ${err.message}`);
+        }
+      }
+    }
+  }
+
+  if (autoAccepted.length > 0) {
+    const mainBacklogPath = path.join(resolvedMain, 'docs', 'backlog.json');
+    if (fsSync.existsSync(mainBacklogPath)) {
+      try {
+        const bj = JSON.parse(fsSync.readFileSync(mainBacklogPath, 'utf8'));
+        if (!bj.meta) bj.meta = {};
+        if (!Array.isArray(bj.meta.trickleUpHistory)) bj.meta.trickleUpHistory = [];
+        for (const acc of autoAccepted) {
+          bj.meta.trickleUpHistory.push({ ...acc, acceptedAt: new Date().toISOString() });
+        }
+        bj.meta.trickleUpHistory = bj.meta.trickleUpHistory.slice(-50);
+        fsSync.writeFileSync(mainBacklogPath, JSON.stringify(bj, null, 2) + '\n', 'utf8');
+      } catch {}
+    }
+  }
+
+  return { autoAccepted, notifiedTickets };
+}
+
+async function acceptTrickleUpTicket(ticketId, mainRoot = pkgRoot) {
+  const resolvedMain = path.resolve(mainRoot);
+  const mainBacklogPath = path.join(resolvedMain, 'docs', 'backlog.json');
+  if (!fsSync.existsSync(mainBacklogPath)) {
+    console.error(`❌ Main Memory Bank backlog not found at ${mainBacklogPath}`);
+    process.exit(1);
+  }
+  const bj = JSON.parse(fsSync.readFileSync(mainBacklogPath, 'utf8'));
+  const ticket = (bj.tasks || []).find(t => String(t.id).toUpperCase() === String(ticketId).toUpperCase());
+  if (!ticket || !ticket.trickleUp) {
+    console.error(`❌ Trickle-up notification ticket [${ticketId}] not found in Main Memory Bank backlog.`);
+    process.exit(1);
+  }
+  const candAbs = path.join(resolvedMain, ticket.trickleUp.candidatePath);
+  if (!fsSync.existsSync(candAbs)) {
+    console.error(`❌ Candidate file missing at ${candAbs}`);
+    process.exit(1);
+  }
+  const primaryUpPath = path.join(resolvedMain, (ticket.trickleUp.upstreamTargets || [])[0] || ticket.trickleUp.relFile);
+  const archived = archiveTrickleUpFix({
+    mainRoot: resolvedMain,
+    projectName: ticket.trickleUp.projectName,
+    sourceProject: ticket.trickleUp.sourceProject,
+    relFile: ticket.trickleUp.relFile,
+    upstreamTargets: ticket.trickleUp.upstreamTargets,
+    author: ticket.trickleUp.author,
+    email: ticket.trickleUp.email,
+    mode: 'approved-external',
+    prevPath: primaryUpPath,
+    nextPath: candAbs,
+    ticketId: ticket.id
+  });
+  const buf = fsSync.readFileSync(candAbs);
+  for (const upRel of ticket.trickleUp.upstreamTargets || []) {
+    const upFull = path.join(resolvedMain, upRel);
+    fsSync.mkdirSync(path.dirname(upFull), { recursive: true });
+    fsSync.writeFileSync(upFull, buf);
+  }
+  ticket.status = 'done';
+  ticket.completedAt = new Date().toISOString();
+  ticket.trickleUp.archivePatch = archived.patchRel;
+  ticket.trickleUp.archiveMeta = archived.metaRel;
+  if (Array.isArray(ticket.actionItems)) ticket.actionItems.forEach(a => { a.done = true; });
+  if (!bj.meta) bj.meta = {};
+  if (!Array.isArray(bj.meta.trickleUpHistory)) bj.meta.trickleUpHistory = [];
+  bj.meta.trickleUpHistory.push({
+    relFile: ticket.trickleUp.relFile,
+    project: ticket.trickleUp.projectName,
+    author: ticket.trickleUp.author,
+    targets: ticket.trickleUp.upstreamTargets,
+    ticketId: ticket.id,
+    archivePatch: archived.patchRel,
+    archiveMeta: archived.metaRel,
+    acceptedAt: new Date().toISOString()
+  });
+  bj.meta.trickleUpHistory = bj.meta.trickleUpHistory.slice(-50);
+  fsSync.writeFileSync(mainBacklogPath, JSON.stringify(bj, null, 2) + '\n', 'utf8');
+  try {
+    execSync('node scripts/backlog.mjs render', { cwd: resolvedMain, stdio: 'ignore' });
+  } catch {}
+  console.log(`\n✅ Accepted trickled-up fix [${ticket.id}] from @${ticket.trickleUp.author} into Main Memory Bank (archived: ${archived.patchRel}) and marked [${ticket.id}] DONE!\n`);
+}
+
+/**
+ * Worktree-Aware Fleet Command: Discovers & upgrades/reports ALL Main repositories AND ALL Linked Git Worktrees (FEAT-141)
+ */
+async function runFleetCommand(opts) {
+  const baseRoot = opts.targetDir ? path.resolve(opts.targetDir) : pkgRoot;
+  const workspaceParent = path.dirname(baseRoot);
+  const discoveredMains = [];
+  const seenRealMains = new Set();
+
+  const tryAddMain = (dirPath) => {
+    if (!fsSync.existsSync(dirPath)) return;
+    const real = fsSync.realpathSync(path.resolve(dirPath));
+    if (seenRealMains.has(real)) return;
+    if (fsSync.existsSync(path.join(real, 'memory-bank')) || fsSync.existsSync(path.join(real, 'AGENTS.md'))) {
+      seenRealMains.add(real);
+      discoveredMains.push(real);
+    }
+  };
+
+  tryAddMain(baseRoot);
+  try {
+    for (const entry of fsSync.readdirSync(workspaceParent, { withFileTypes: true })) {
+      if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+      tryAddMain(path.join(workspaceParent, entry.name));
+    }
+  } catch {}
+
+  const reportRows = [];
+  console.log(`\n🚀 Antigravity Memory Bank — Worktree-Aware Fleet ${opts.fleetAction.toUpperCase()} (${discoveredMains.length} Main Repositories Discovered)\n`);
+
+  for (const mainDir of discoveredMains) {
+    const projectName = path.basename(mainDir);
+    const worktrees = listRepoWorktrees(mainDir);
+    const installations = worktrees.length > 0
+      ? worktrees
+      : [{ isMain: true, path: mainDir, branch: 'local', head: '' }];
+
+    for (const inst of installations) {
+      let statusLabel = '📋 Installed';
+      if (opts.fleetAction === 'upgrade') {
+        const isSelfMain = inst.isMain && path.resolve(inst.path) === path.resolve(pkgRoot);
+        if (!isSelfMain) {
+          if (!opts.noTrickleUp) {
+            await harvestTrickleUpFixes(inst.path, { mainRoot: pkgRoot, author: opts.author });
+          }
+          const instDetected = await detectProjectContext(inst.path);
+          await upgradeMemory(inst.path, { ...opts, isWorktreeChild: true, yes: true, noTrickleUp: true }, instDetected);
+          statusLabel = '✅ Upgraded';
+        } else {
+          statusLabel = '✅ Upstream Main';
+        }
+      }
+      reportRows.push({
+        project: projectName,
+        role: inst.isMain ? '🏛️ Main' : '🌿 Worktree',
+        branch: inst.branch,
+        path: inst.path,
+        status: statusLabel
+      });
+    }
+  }
+
+  const mainCount = reportRows.filter(r => r.role.includes('Main')).length;
+  const wtCount = reportRows.filter(r => r.role.includes('Worktree')).length;
+  console.log(`\n📊 Fleet Installation Summary (${reportRows.length} Total Installations: ${mainCount} Main + ${wtCount} Linked Worktrees):`);
+  console.log('='.repeat(110));
+  for (const row of reportRows) {
+    console.log(`  ${row.role.padEnd(13)} | ${row.project.padEnd(28)} | [${row.branch.padEnd(22)}] | ${row.status.padEnd(16)} | ${row.path}`);
+  }
+  console.log('='.repeat(110) + '\n');
+  return reportRows;
+}
+
 async function main() {
   const opts = parseCliArgs(process.argv);
   const targetDir = opts.targetDir || process.cwd();
@@ -1429,7 +2001,23 @@ async function main() {
     return;
   }
 
-  if (opts.command === 'export') {
+  if (opts.command === 'fleet') {
+    await runFleetCommand(opts);
+  } else if (opts.command === 'trickle-up') {
+    const effectiveMainRoot = opts.mainRoot || pkgRoot;
+    if (opts.archiveList) {
+      listTrickleUpArchives(effectiveMainRoot);
+    } else if (opts.acceptTicketId) {
+      await acceptTrickleUpTicket(opts.acceptTicketId, effectiveMainRoot);
+    } else {
+      const res = await harvestTrickleUpFixes(targetDir, {
+        mainRoot: effectiveMainRoot,
+        author: opts.author,
+        explicitTrickleUp: true
+      });
+      console.log(`\n⬆️  Trickle-Up Scan Complete: ${res.autoAccepted.length} auto-accepted & archived (johnny-saigon), ${res.notifiedTickets.length} held for review as Main TO DO ticket(s).\n`);
+    }
+  } else if (opts.command === 'export') {
     await exportMemory(targetDir, opts.exportDir);
   } else if (opts.command === 'uninstall') {
     await uninstallMemory(targetDir, opts, detected);
@@ -1441,6 +2029,9 @@ async function main() {
     await syncCustomizationsToMemoryBank(targetDir, detected.name);
     await syncMemory(targetDir, opts);
   } else if (opts.command === 'upgrade' || (opts.command === 'init' && detected.memoryBankExists && !opts.force)) {
+    if (!opts.noTrickleUp && !detected.isSelfRepo) {
+      await harvestTrickleUpFixes(targetDir, { mainRoot: pkgRoot, author: opts.author });
+    }
     await upgradeMemory(targetDir, opts, detected);
   } else {
     await initMemory(targetDir, opts, detected);

@@ -8,6 +8,7 @@
  */
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { spawn, spawnSync } from 'node:child_process';
@@ -39,6 +40,503 @@ function getDisplayProjectName(data, rootDir = REPO_ROOT) {
   return fallback.replace(/[-_]/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
 }
 
+const GIT_WORKTREE_CTX_CACHE = new Map();
+const BRAIN_TRANSCRIPT_MENTION_CACHE = new Map();
+const BRAIN_HTML_OWNER_CACHE = new Map();
+const BRAIN_TARGET_DIRS_CACHE = new Map();
+const BRIDGE_BACKLOG_POLL_CACHE = new Map();
+
+function readBoundedFileSample(filePath, maxBytes = 131072) {
+  try {
+    const st = fs.statSync(filePath);
+    if (st.size <= maxBytes) {
+      return fs.readFileSync(filePath, 'utf8');
+    }
+    const half = Math.floor(maxBytes / 2);
+    const fd = fs.openSync(filePath, 'r');
+    try {
+      const headBuf = Buffer.alloc(half);
+      const tailBuf = Buffer.alloc(half);
+      const headRead = fs.readSync(fd, headBuf, 0, half, 0);
+      const tailRead = fs.readSync(fd, tailBuf, 0, half, Math.max(0, st.size - half));
+      return headBuf.subarray(0, headRead).toString('utf8') + '\n' + tailBuf.subarray(0, tailRead).toString('utf8');
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Detect active Git branch & linked Worktree context (FEAT-137)
+ * Enables strict branch/worktree backlog isolation so each worktree shows ONLY tickets run in its branch.
+ * Cached by (.git/HEAD mtime + 5s TTL) so 1.5s/2.5s bridge polling never spawns git subprocess storms (FEAT-155).
+ */
+function detectGitWorktreeContext(rootDir = REPO_ROOT) {
+  const resolvedRoot = path.resolve(rootDir);
+  const now = Date.now();
+  let headMtime = 0;
+  try {
+    const dotGitPath = path.join(resolvedRoot, '.git');
+    if (fs.existsSync(dotGitPath)) {
+      const st = fs.statSync(dotGitPath);
+      const headPath = st.isDirectory() ? path.join(dotGitPath, 'HEAD') : dotGitPath;
+      if (fs.existsSync(headPath)) headMtime = fs.statSync(headPath).mtimeMs;
+    }
+  } catch {}
+  const cached = GIT_WORKTREE_CTX_CACHE.get(resolvedRoot);
+  if (cached && cached.headMtime === headMtime && (now - cached.at) < 5000) {
+    return cached.ctx;
+  }
+
+  const ctx = {
+    branch: 'main',
+    isLinkedWorktree: false,
+    worktreeName: path.basename(resolvedRoot),
+    hasGit: false,
+    worktrees: []
+  };
+  try {
+    const dotGitPath = path.join(rootDir, '.git');
+    if (fs.existsSync(dotGitPath)) {
+      ctx.hasGit = true;
+      const st = fs.statSync(dotGitPath);
+      if (st.isFile()) {
+        ctx.isLinkedWorktree = true;
+        try {
+          const rawGit = fs.readFileSync(dotGitPath, 'utf8');
+          const m = rawGit.match(/^gitdir:\s*(.+)$/m);
+          if (m) {
+            const gitDir = path.resolve(rootDir, m[1].trim());
+            const wtBase = path.basename(gitDir);
+            if (wtBase) ctx.branch = wtBase;
+            const headFile = path.join(gitDir, 'HEAD');
+            if (fs.existsSync(headFile)) {
+              const headRaw = fs.readFileSync(headFile, 'utf8').trim();
+              const refMatch = headRaw.match(/^ref:\s*refs\/heads\/(.+)$/);
+              if (refMatch && refMatch[1]) ctx.branch = refMatch[1].trim();
+            }
+          } else if (ctx.worktreeName) {
+            ctx.branch = ctx.worktreeName;
+          }
+        } catch {
+          if (ctx.worktreeName) ctx.branch = ctx.worktreeName;
+        }
+      }
+    }
+    const brRes = spawnSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: rootDir, encoding: 'utf8', timeout: 1500 });
+    if (brRes.status === 0 && brRes.stdout.trim()) {
+      ctx.branch = brRes.stdout.trim();
+      ctx.hasGit = true;
+    }
+    const wtListRes = spawnSync('git', ['worktree', 'list', '--porcelain'], { cwd: rootDir, encoding: 'utf8', timeout: 1500 });
+    if (wtListRes.status === 0 && wtListRes.stdout) {
+      let curWt = null;
+      for (const line of wtListRes.stdout.split('\n')) {
+        if (line.startsWith('worktree ')) {
+          if (curWt) ctx.worktrees.push(curWt);
+          curWt = { path: line.slice('worktree '.length).trim(), branch: 'detached', isMain: ctx.worktrees.length === 0 };
+        } else if (line.startsWith('branch refs/heads/') && curWt) {
+          curWt.branch = line.slice('branch refs/heads/'.length).trim();
+        }
+      }
+      if (curWt) ctx.worktrees.push(curWt);
+    }
+    const gitDirRes = spawnSync('git', ['rev-parse', '--git-dir'], { cwd: rootDir, encoding: 'utf8', timeout: 1500 });
+    const commonDirRes = spawnSync('git', ['rev-parse', '--git-common-dir'], { cwd: rootDir, encoding: 'utf8', timeout: 1500 });
+    if (gitDirRes.status === 0 && commonDirRes.status === 0) {
+      const gDir = path.resolve(rootDir, gitDirRes.stdout.trim());
+      const cDir = path.resolve(rootDir, commonDirRes.stdout.trim());
+      if (gDir !== cDir) ctx.isLinkedWorktree = true;
+    }
+  } catch {}
+  GIT_WORKTREE_CTX_CACHE.set(resolvedRoot, { headMtime, at: now, ctx });
+  return ctx;
+}
+
+function stampTaskBranch(task, rootDir = REPO_ROOT, providedCtx = null) {
+  if (!task || typeof task !== 'object') return task;
+  const ctx = providedCtx || detectGitWorktreeContext(rootDir);
+  if (!ctx.branch) return task;
+  if (!task.branch) task.branch = ctx.branch;
+  task.worktree = ctx.worktreeName;
+  if (!Array.isArray(task.activeBranches)) task.activeBranches = [];
+  if (!task.activeBranches.includes(ctx.branch)) {
+    task.activeBranches.push(ctx.branch);
+  }
+  return task;
+}
+
+function isTaskVisibleInBranch(task, branchCtx) {
+  if (!task) return false;
+  if (!branchCtx || !branchCtx.hasGit || !branchCtx.branch || branchCtx.branch === 'HEAD') return true;
+  const activeBranches = Array.isArray(task.activeBranches) ? task.activeBranches : [];
+  if (task.branch === branchCtx.branch || activeBranches.includes(branchCtx.branch)) {
+    return true;
+  }
+  // In a linked worktree or non-default feature branch, hide inherited main tickets not run in this branch
+  if (branchCtx.isLinkedWorktree || !['main', 'master'].includes(branchCtx.branch)) {
+    return false;
+  }
+  // In main checkout on main/master: show untagged legacy main tickets, hide tickets belonging exclusively to another branch
+  return !task.branch && activeBranches.length === 0;
+}
+
+/**
+ * Record every Kanban state transition with timestamp & liveActivity badge (FEAT-140 / BUG-109)
+ * Guarantees an auditable TO DO (planning) -> READY (awaiting_approval) -> IN PROGRESS (coding) -> DONE trail.
+ */
+function recordTaskStateTransition(task, newStatus, liveActivity = null) {
+  if (!task || typeof task !== 'object') return task;
+  const nowIso = new Date().toISOString();
+  task.status = newStatus;
+  if (liveActivity) {
+    task.liveActivity = liveActivity;
+  } else {
+    delete task.liveActivity;
+  }
+  if (liveActivity === 'planning') {
+    task.planningLocked = true;
+    task.planningStartedAt = nowIso;
+    delete task.plannedAt;
+  } else {
+    delete task.planningLocked;
+  }
+  if (newStatus === 'ready' && liveActivity !== 'planning' && !task.plannedAt) {
+    task.plannedAt = nowIso;
+  }
+  if (newStatus === 'in_progress' && !task.startedAt) {
+    task.startedAt = nowIso;
+  }
+  if (newStatus === 'done') {
+    task.completedAt = nowIso;
+  }
+  if (!Array.isArray(task.stateHistory)) task.stateHistory = [];
+  const last = task.stateHistory[task.stateHistory.length - 1];
+  if (!last || last.status !== newStatus || last.activity !== (liveActivity || null)) {
+    task.stateHistory.push({ status: newStatus, activity: liveActivity || null, at: nowIso });
+    if (task.stateHistory.length > 20) {
+      task.stateHistory = task.stateHistory.slice(-20);
+    }
+  }
+  return task;
+}
+
+/**
+ * Load active implementation_plan.md & extract per-ticket blueprint sections for READY examination modal (FEAT-138)
+ */
+function loadActiveImplementationPlanData(rootDir = REPO_ROOT, data = null) {
+  const candidates = [];
+  const wsPlan = path.join(rootDir, 'docs', 'planning', 'implementation_plan.md');
+  if (fs.existsSync(wsPlan)) candidates.push(wsPlan);
+  try {
+    const brainDirs = findTargetBrainDirs(data || { tasks: [] }, rootDir);
+    for (const bd of brainDirs) {
+      const bp = path.join(bd, 'implementation_plan.md');
+      if (fs.existsSync(bp) && !candidates.includes(bp)) candidates.push(bp);
+    }
+  } catch {}
+  candidates.sort((a, b) => {
+    try { return fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs; } catch { return 0; }
+  });
+
+  let fullMd = '';
+  let sourcePath = '';
+  for (const c of candidates) {
+    try {
+      const raw = fs.readFileSync(c, 'utf8');
+      if (raw && raw.trim().length > 20) {
+        fullMd = raw;
+        sourcePath = c;
+        break;
+      }
+    } catch {}
+  }
+
+  const perTicketSections = {};
+  if (fullMd) {
+    const secRe = /^#{2,4}\s+([^\n]+)\r?\n([\s\S]*?)(?=^#{2,3}\s+|$)/gm;
+    let m;
+    while ((m = secRe.exec(fullMd)) !== null) {
+      const heading = m[1] || '';
+      const idMatch = heading.match(/\b((?:FEAT|BUG|QA|REFACTOR|UX|AUTH-INFRA)-\d+[a-z]?)\b/i);
+      if (idMatch) {
+        const id = idMatch[1].toUpperCase();
+        perTicketSections[id] = `### ${heading.trim()}\n${(m[2] || '').trim()}`;
+      }
+    }
+  }
+
+  return { fullMd, sourcePath, perTicketSections };
+}
+
+/**
+ * Spawn letter-suffixed residual child tickets (<PARENT_ID>a, b, c...) when a ticket is marked DONE with residual tasks (FEAT-139)
+ * Keeps the parent in IN PROGRESS in a collapsed state while creating open, collapsible child tickets beneath it.
+ */
+function spawnResidualChildTickets(parentTask, residualTexts, data, rootDir = REPO_ROOT) {
+  const cleanResiduals = (Array.isArray(residualTexts) ? residualTexts : [])
+    .map(s => String(s || '').trim())
+    .filter(Boolean);
+  if (!parentTask || cleanResiduals.length === 0) return [];
+
+  const branchCtx = detectGitWorktreeContext(rootDir);
+  parentTask.status = 'in_progress';
+  parentTask.coreCompleted = true;
+  parentTask.collapsed = true;
+  stampTaskBranch(parentTask, rootDir, branchCtx);
+
+  const letters = 'abcdefghijklmnopqrstuvwxyz';
+  const existingChildIds = new Set(
+    (data.tasks || []).map(t => String(t.id || '').toLowerCase())
+  );
+
+  const createdChildren = [];
+  let letterIdx = 0;
+  for (const residualTitle of cleanResiduals) {
+    while (
+      letterIdx < letters.length &&
+      existingChildIds.has(`${parentTask.id}${letters[letterIdx]}`.toLowerCase())
+    ) {
+      letterIdx++;
+    }
+    const suffix = letterIdx < letters.length ? letters[letterIdx++] : String(letterIdx++ - letters.length + 1);
+    const childId = `${parentTask.id}${suffix}`;
+    existingChildIds.add(childId.toLowerCase());
+
+    const childTask = {
+      id: childId,
+      parentId: parentTask.id,
+      isResidualChild: true,
+      residualLetter: suffix,
+      type: parentTask.type || 'feature',
+      title: residualTitle,
+      status: 'in_progress',
+      collapsed: false,
+      priority: parentTask.priority || 'medium',
+      components: Array.isArray(parentTask.components) ? [...parentTask.components] : [],
+      attachments: [],
+      description: `Residual follow-up (${suffix}) under [${parentTask.id}] ${parentTask.title}: ${residualTitle}`,
+      spec: `Residual follow-up (${suffix}) under [${parentTask.id}] ${parentTask.title}: ${residualTitle}`,
+      acceptanceCriteria: [
+        `Complete residual task: ${residualTitle}`,
+        `Verify and mark [${childId}] done`
+      ],
+      createdAt: new Date().toISOString(),
+      startedAt: new Date().toISOString()
+    };
+    stampTaskBranch(childTask, rootDir, branchCtx);
+    ensureTaskActionItems(childTask);
+    autoAnnotateTicket(childTask, rootDir);
+    data.tasks.push(childTask);
+    createdChildren.push(childTask);
+  }
+
+  // Mark existing pending action items on parent as migrated to child tickets
+  if (Array.isArray(parentTask.actionItems)) {
+    parentTask.actionItems.forEach(item => { item.done = true; });
+  }
+  parentTask.waitingOn = `Residual child tickets: ${createdChildren.map(c => c.id).join(', ')}`;
+  return createdChildren;
+}
+
+/**
+ * Consistently spawn and link `<PARENT_ID>-ACT-<N>` child tickets for multi-step planned parent tickets (FEAT-147).
+ */
+function spawnActionChildTickets(parentTask, stepSpecs, data, rootDir = REPO_ROOT, options = {}) {
+  if (!parentTask || !Array.isArray(stepSpecs) || !data || !Array.isArray(data.tasks)) return [];
+  const parentId = String(parentTask.id || '').toUpperCase().replace(/-ACT-\d+$/i, '');
+  if (!parentId) return [];
+  ensureTaskActionItems(parentTask);
+  const branchCtx = detectGitWorktreeContext(rootDir);
+  const nowIso = new Date().toISOString();
+  const createdOrLinked = [];
+
+  const existingChildren = data.tasks.filter(
+    t => String(t.parentId || '').toUpperCase() === parentId && (t.isActionChild || /-ACT-\d+$/i.test(String(t.id || '')))
+  );
+  let maxActIdx = existingChildren.reduce((max, t) => {
+    const m = String(t.id || '').match(/-ACT-(\d+)$/i);
+    const idx = m ? parseInt(m[1], 10) : (Number(t.actionIndex) || 0);
+    return Math.max(max, idx);
+  }, 0);
+
+  const defaultChildStatus = options.defaultStatus
+    || ((parentTask.status === 'in_progress' || parentTask.status === 'testing') ? 'in_progress' : 'ready');
+
+  for (const rawSpec of stepSpecs) {
+    const spec = typeof rawSpec === 'string' ? { title: rawSpec } : (rawSpec || {});
+    const cleanTitle = String(spec.title || spec.text || '').trim();
+    if (!cleanTitle) continue;
+    if (spec.id && String(spec.id).toUpperCase() === parentId) continue;
+
+    const explicitActId = spec.id && new RegExp(`^${parentId}-ACT-(\\d+)$`, 'i').test(String(spec.id))
+      ? String(spec.id).toUpperCase()
+      : null;
+    let existing = existingChildren.find(t =>
+      (explicitActId && String(t.id).toUpperCase() === explicitActId) ||
+      String(t.title || '').trim().toLowerCase() === cleanTitle.toLowerCase()
+    );
+    if (!existing && explicitActId) {
+      existing = data.tasks.find(t => String(t.id).toUpperCase() === explicitActId) || null;
+    }
+
+    let childTask = existing;
+    if (!childTask) {
+      let childIdx = explicitActId ? parseInt(explicitActId.match(/-ACT-(\d+)$/i)[1], 10) : (maxActIdx + 1);
+      while (data.tasks.some(t => String(t.id).toUpperCase() === `${parentId}-ACT-${childIdx}`)) {
+        childIdx++;
+      }
+      if (childIdx > maxActIdx) maxActIdx = childIdx;
+      const childId = `${parentId}-ACT-${childIdx}`;
+      const childComps = Array.isArray(spec.components) && spec.components.length > 0
+        ? spec.components
+        : (Array.isArray(parentTask.components) ? [...parentTask.components] : []);
+      const childDesc = spec.description
+        ? String(spec.description)
+        : `Action step ${childIdx} for [${parentId}] (${parentTask.title || parentId}): ${cleanTitle}`;
+
+      childTask = {
+        id: childId,
+        parentId,
+        isActionChild: true,
+        actionIndex: childIdx,
+        type: spec.type || options.type || parentTask.type || 'feature',
+        title: cleanTitle,
+        status: defaultChildStatus,
+        ...(defaultChildStatus === 'ready' ? { plannedAt: nowIso } : {}),
+        ...(defaultChildStatus === 'in_progress' ? { startedAt: nowIso } : {}),
+        priority: spec.priority || options.priority || parentTask.priority || 'medium',
+        components: childComps,
+        attachments: Array.isArray(parentTask.attachments) ? [...parentTask.attachments] : [],
+        description: childDesc,
+        spec: childDesc,
+        acceptanceCriteria: [
+          `Complete implementation for ${cleanTitle}`,
+          `Verify deterministic tests and lint checks for [${childId}]`
+        ]
+      };
+      stampTaskBranch(childTask, rootDir, branchCtx);
+      ensureTaskActionItems(childTask);
+      autoAnnotateTicket(childTask, rootDir);
+      data.tasks.push(childTask);
+      existingChildren.push(childTask);
+    } else {
+      childTask.parentId = parentId;
+      childTask.isActionChild = true;
+      const mIdx = String(childTask.id).match(/-ACT-(\d+)$/i);
+      if (mIdx) childTask.actionIndex = parseInt(mIdx[1], 10);
+      stampTaskBranch(childTask, rootDir, branchCtx);
+    }
+
+    createdOrLinked.push(childTask);
+
+    const existingActionItem = parentTask.actionItems.find(a =>
+      String(a.childTicketId || '').toUpperCase() === childTask.id ||
+      String(a.text || '').toUpperCase().includes(`[${childTask.id}]`) ||
+      String(a.text || '').trim().toLowerCase() === cleanTitle.toLowerCase()
+    );
+    const linkText = `[${childTask.id}] ${cleanTitle}`;
+    if (existingActionItem) {
+      existingActionItem.childTicketId = childTask.id;
+      existingActionItem.id = existingActionItem.id || childTask.id;
+      existingActionItem.text = linkText;
+      if (childTask.status === 'done') existingActionItem.done = true;
+    } else {
+      parentTask.actionItems.push({
+        id: childTask.id,
+        childTicketId: childTask.id,
+        text: linkText,
+        owner: spec.owner || inferActionItemOwner(cleanTitle, parentTask),
+        done: childTask.status === 'done'
+      });
+    }
+  }
+
+  parentTask.childTicketIds = existingChildren.map(c => c.id);
+  return createdOrLinked;
+}
+
+/**
+ * When a child ticket (-ACT-N or residual) is marked DONE, sync parent actionItems and auto-complete parent if all children finish (FEAT-139 / FEAT-147)
+ */
+function rollupParentIfAllChildrenDone(childTask, data) {
+  if (!childTask || !childTask.parentId || !data || !Array.isArray(data.tasks)) return null;
+  const parent = data.tasks.find(t => String(t.id).toUpperCase() === String(childTask.parentId).toUpperCase());
+  if (!parent || parent.status === 'done') return null;
+
+  if (Array.isArray(parent.actionItems)) {
+    const childIdUpper = String(childTask.id || '').toUpperCase();
+    for (const item of parent.actionItems) {
+      if (
+        String(item.childTicketId || '').toUpperCase() === childIdUpper ||
+        String(item.id || '').toUpperCase() === childIdUpper ||
+        String(item.text || '').toUpperCase().includes(`[${childIdUpper}]`)
+      ) {
+        item.done = true;
+      }
+    }
+  }
+
+  const siblings = data.tasks.filter(t => String(t.parentId || '').toUpperCase() === String(parent.id).toUpperCase());
+  const isActionParent = siblings.some(s => s.isActionChild || /-ACT-\d+$/i.test(String(s.id || '')));
+  if (!parent.coreCompleted && !isActionParent) return null;
+
+  const allSiblingsDone = siblings.length > 0 && siblings.every(s => s.status === 'done');
+  const hasPendingUserResidual = Array.isArray(parent.actionItems)
+    && parent.actionItems.some(a => !a.done && a.owner === 'user' && !a.childTicketId);
+  if (allSiblingsDone && (parent.coreCompleted || !hasPendingUserResidual)) {
+    if (Array.isArray(parent.actionItems)) {
+      parent.actionItems.forEach(a => { a.done = true; });
+    }
+    recordTaskStateTransition(parent, 'done', null);
+    delete parent.waitingOn;
+    return parent;
+  }
+  return null;
+}
+
+/**
+ * Retrieve children tickets of non-completed parent tickets (status !== 'done').
+ * Supports optional parentId filtering and openOnly (exclude done children).
+ */
+function getChildrenOfIncompleteParents(tasks, options = {}) {
+  const list = Array.isArray(tasks) ? tasks : [];
+  const targetParentId = options.parentId ? String(options.parentId).toUpperCase() : null;
+  const openOnly = Boolean(options.openOnly);
+
+  const incompleteParentsById = new Map();
+  for (const t of list) {
+    if (!t || !t.id || t.status === 'done') continue;
+    const idKey = String(t.id).toUpperCase();
+    if (targetParentId && idKey !== targetParentId) continue;
+    incompleteParentsById.set(idKey, t);
+  }
+
+  const childrenByParent = new Map();
+  const flatChildren = [];
+  for (const t of list) {
+    if (!t || !t.parentId) continue;
+    const parentKey = String(t.parentId).toUpperCase();
+    if (!incompleteParentsById.has(parentKey)) continue;
+    if (openOnly && t.status === 'done') continue;
+    if (!childrenByParent.has(parentKey)) childrenByParent.set(parentKey, []);
+    childrenByParent.get(parentKey).push(t);
+    flatChildren.push(t);
+  }
+
+  const parents = [];
+  for (const [parentKey, parent] of incompleteParentsById.entries()) {
+    const children = childrenByParent.get(parentKey) || [];
+    if (children.length > 0 || targetParentId) {
+      parents.push({ parent, children });
+    }
+  }
+
+  return { parents, children: flatChildren };
+}
+
 /**
  * Copy text directly to the native OS clipboard (pbcopy on macOS, clip on Windows, xclip/xsel on Linux)
  */
@@ -59,6 +557,268 @@ function copyToNativeOsClipboard(text) {
   } catch {
     return false;
   }
+}
+
+const BRIDGE_ANTIGRAVITY_CTX = {
+  lsAddress: process.env.ANTIGRAVITY_LS_ADDRESS || '',
+  csrfToken: process.env.ANTIGRAVITY_CSRF_TOKEN || '',
+  projectsByRoot: new Map()
+};
+if (process.env.ANTIGRAVITY_PROJECT_ID) {
+  try { BRIDGE_ANTIGRAVITY_CTX.projectsByRoot.set(path.resolve(REPO_ROOT), process.env.ANTIGRAVITY_PROJECT_ID); } catch {}
+}
+
+function mapModelToConversationTier(prompt = '', mode = 'code') {
+  const m = String(prompt || '').match(/--model\s+([^\s]+)/i);
+  const hint = String(m ? m[1] : '').toLowerCase();
+  if (/flash[_-]?lite/.test(hint)) return 'flash_lite';
+  if (/argon|carbon|opus|pro\b/.test(hint)) return 'pro';
+  if (/flash|neon|hydrogen|sonnet|gpt-oss/.test(hint)) return 'flash';
+  return mode === 'plan' ? 'pro' : 'flash';
+}
+
+function callConversationService(method, payload, ctx = BRIDGE_ANTIGRAVITY_CTX) {
+  return new Promise((resolve) => {
+    const lsAddress = String(ctx && ctx.lsAddress || '').trim();
+    const csrfToken = String(ctx && ctx.csrfToken || '').trim();
+    if (!lsAddress || !csrfToken) return resolve(null);
+    const bodyStr = JSON.stringify(payload || {});
+    let host = '127.0.0.1';
+    let port = 80;
+    const colonIdx = lsAddress.lastIndexOf(':');
+    if (colonIdx > 0) {
+      host = lsAddress.slice(0, colonIdx);
+      port = parseInt(lsAddress.slice(colonIdx + 1), 10) || 80;
+    } else {
+      host = lsAddress;
+    }
+    try {
+      const req = http.request({
+        hostname: host,
+        port,
+        path: `/product.v1.ConversationService/${method}`,
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Connect-Protocol-Version': '1',
+          'x-antigravity-csrf-token': csrfToken,
+          'Content-Length': Buffer.byteLength(bodyStr)
+        },
+        timeout: 3500
+      }, (res) => {
+        let raw = '';
+        res.on('data', chunk => { raw += chunk; });
+        res.on('end', () => {
+          if (res.statusCode && res.statusCode >= 200 && res.statusCode < 300) {
+            try { return resolve(JSON.parse(raw || '{}')); } catch { return resolve({}); }
+          }
+          resolve(null);
+        });
+      });
+      req.on('error', () => resolve(null));
+      req.on('timeout', () => { req.destroy(); resolve(null); });
+      req.write(bodyStr);
+      req.end();
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function resolveProjectIdForRepoRoot(targetRoot, ctx = BRIDGE_ANTIGRAVITY_CTX) {
+  const absRoot = path.resolve(targetRoot || REPO_ROOT);
+  let realRoot = absRoot;
+  try { realRoot = fs.realpathSync(absRoot); } catch {}
+  if (ctx.projectsByRoot.has(absRoot)) return ctx.projectsByRoot.get(absRoot);
+  if (ctx.projectsByRoot.has(realRoot)) return ctx.projectsByRoot.get(realRoot);
+  if (!ctx.lsAddress || !ctx.csrfToken) return '';
+
+  const listed = await callConversationService('ListConversations', { pageSize: 50, includeArchived: false }, ctx);
+  const convs = Array.isArray(listed && listed.conversations) ? listed.conversations : [];
+  const brainBase = path.join(os.homedir(), '.gemini', 'antigravity', 'brain');
+  const baseNameLower = path.basename(absRoot).toLowerCase();
+
+  // Pass 1: Match conversation whose brain artifacts explicitly reference targetRoot
+  for (const conv of convs) {
+    const pid = conv && conv.metadata && conv.metadata.projectId;
+    if (!pid || !conv.id) continue;
+    try {
+      const bHtml = path.join(brainBase, conv.id, 'backlog.html');
+      if (fs.existsSync(bHtml)) {
+        const snippet = fs.readFileSync(bHtml, 'utf8').slice(0, 12000);
+        if (snippet.includes(absRoot) || snippet.includes(realRoot)) {
+          ctx.projectsByRoot.set(absRoot, pid);
+          ctx.projectsByRoot.set(realRoot, pid);
+          return pid;
+        }
+      }
+    } catch {}
+  }
+
+  // Pass 2: Match conversation title containing repository basename (e.g. "WinorBuy Core")
+  for (const conv of convs) {
+    const pid = conv && conv.metadata && conv.metadata.projectId;
+    const title = String((conv && conv.annotations && conv.annotations.title) || '').toLowerCase();
+    if (pid && title && baseNameLower && title.includes(baseNameLower)) {
+      ctx.projectsByRoot.set(absRoot, pid);
+      ctx.projectsByRoot.set(realRoot, pid);
+      return pid;
+    }
+  }
+  return '';
+}
+
+/**
+ * Copy a slash command prompt to clipboard and execute it in the SAME Antigravity conversation:
+ *   - Default (same-conversation only): macOS osascript targets the active Prompt Window (never spawns
+ *     a separate new conversation). If macOS blocks assistive access (-25211 / -1719), returns
+ *     `dispatched: false, needsAccessibility: true` so callers keep the ticket unlocked and let the user
+ *     paste (⌘V + Enter), grant Accessibility to Antigravity, or use the MCP App Side Pane (`app.sendMessage()`).
+ *   - Explicit opt-in only (`opts.allowNewConversation === true`): uses `ConversationService/CreateConversation`.
+ */
+async function dispatchPromptToAntigravity(prompt, opts = {}) {
+  const cleanPrompt = String(prompt || '').trim();
+  if (!cleanPrompt) {
+    return { dispatched: false, copied: false, needsAccessibility: false, error: 'Empty prompt' };
+  }
+  if (!opts.forceDispatchInTest && (process.env.ANTIGRAVITY_SKIP_PROMPT_DISPATCH === '1' || process.env.NODE_TEST_CONTEXT)) {
+    return { dispatched: false, copied: false, skipped: true, reason: 'test_env', needsAccessibility: false };
+  }
+
+  const copied = copyToNativeOsClipboard(cleanPrompt);
+  const ctx = opts.ctx || BRIDGE_ANTIGRAVITY_CTX;
+  const targetRoot = opts.repoRoot || REPO_ROOT;
+
+  // Optional opt-in only: NEVER spawn a new conversation by default when user clicked PLAN/CODE in current conversation
+  if (opts.allowNewConversation === true && ctx.lsAddress && ctx.csrfToken) {
+    const projectId = await resolveProjectIdForRepoRoot(targetRoot, ctx);
+    if (projectId) {
+      const modeLabel = opts.mode === 'plan' ? 'Plan' : 'Code';
+      const idStr = Array.isArray(opts.ids) && opts.ids.length > 0 ? opts.ids.join(', ') : '';
+      const shortTitle = opts.title ? `${modeLabel} ${idStr}: ${String(opts.title).slice(0, 60)}` : `${modeLabel} ${idStr || path.basename(targetRoot)}`;
+      const created = await callConversationService('CreateConversation', {
+        projectId,
+        title: shortTitle.trim(),
+        model: mapModelToConversationTier(cleanPrompt, opts.mode),
+        tags: ['memory-bank', 'backlog-dispatch'],
+        prompt: [{ text: cleanPrompt }]
+      }, ctx);
+      if (created && created.conversation && created.conversation.id) {
+        return {
+          dispatched: true,
+          copied,
+          method: 'conversation_service',
+          conversationId: created.conversation.id,
+          projectId,
+          needsAccessibility: false
+        };
+      }
+    }
+  }
+
+  if (opts.skipOsascript) {
+    return {
+      dispatched: false,
+      copied,
+      sameConversationOnly: true,
+      needsAccessibility: true,
+      error: 'Same-conversation Prompt Window dispatch requires macOS Accessibility (or MCP App Side Pane app.sendMessage).'
+    };
+  }
+
+  if (process.platform === 'darwin') {
+    const swiftScript = [
+      'import Cocoa',
+      'import ApplicationServices',
+      'if !AXIsProcessTrusted() { fputs("NEEDS_ACCESSIBILITY\\n", stderr); exit(2) }',
+      'guard let app = NSWorkspace.shared.runningApplications.first(where: { $0.localizedName == "Antigravity" }) else { fputs("NO_ANTIGRAVITY_APP\\n", stderr); exit(3) }',
+      'app.activate(options: .activateIgnoringOtherApps)',
+      'let appEl = AXUIElementCreateApplication(app.processIdentifier)',
+      'AXUIElementSetAttributeValue(appEl, "AXManualAccessibility" as CFString, kCFBooleanTrue)',
+      'var winVal: AnyObject?',
+      'AXUIElementCopyAttributeValue(appEl, kAXFocusedWindowAttribute as CFString, &winVal)',
+      'if winVal == nil {',
+      '  var winsVal: AnyObject?',
+      '  AXUIElementCopyAttributeValue(appEl, kAXWindowsAttribute as CFString, &winsVal)',
+      '  if let wins = winsVal as? [AXUIElement], let first = wins.first { winVal = first }',
+      '}',
+      'guard let win = winVal else { fputs("NO_ANTIGRAVITY_WINDOW\\n", stderr); exit(3) }',
+      'var visited = 0',
+      'var exactMatch: AXUIElement? = nil',
+      'var fallbackArea: AXUIElement? = nil',
+      'func walk(_ el: AXUIElement, _ depth: Int) {',
+      '  if exactMatch != nil || visited > 12000 || depth > 45 { return }',
+      '  visited += 1',
+      '  var roleVal: AnyObject?',
+      '  AXUIElementCopyAttributeValue(el, kAXRoleAttribute as CFString, &roleVal)',
+      '  let role = (roleVal as? String) ?? ""',
+      '  if role == "AXTextArea" || role == "AXTextField" {',
+      '    var ph: AnyObject?; var desc: AnyObject?; var title: AnyObject?',
+      '    AXUIElementCopyAttributeValue(el, "AXPlaceholderValue" as CFString, &ph)',
+      '    AXUIElementCopyAttributeValue(el, kAXDescriptionAttribute as CFString, &desc)',
+      '    AXUIElementCopyAttributeValue(el, kAXTitleAttribute as CFString, &title)',
+      '    let combined = (((ph as? String) ?? "") + " " + ((desc as? String) ?? "") + " " + ((title as? String) ?? "")).lowercased()',
+      '    if combined.contains("message input") || combined.contains("ask anything") || combined.contains("prompt") {',
+      '      exactMatch = el',
+      '      return',
+      '    }',
+      '    if role == "AXTextArea" { fallbackArea = el }',
+      '  }',
+      '  var childrenVal: AnyObject?',
+      '  AXUIElementCopyAttributeValue(el, kAXChildrenAttribute as CFString, &childrenVal)',
+      '  if let children = childrenVal as? [AXUIElement] {',
+      '    for c in children { walk(c, depth + 1); if exactMatch != nil { return } }',
+      '  }',
+      '}',
+      'walk(win as! AXUIElement, 0)',
+      'guard let target = exactMatch ?? fallbackArea else { fputs("NO_PROMPT_INPUT_FOUND\\n", stderr); exit(4) }',
+      'AXUIElementSetAttributeValue(target, kAXFocusedAttribute as CFString, kCFBooleanTrue)',
+      'usleep(100_000)',
+      'func sendKey(_ code: CGKeyCode, _ flags: CGEventFlags) {',
+      '  let src = CGEventSource(stateID: .hidSystemState)',
+      '  if let down = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: true) {',
+      '    down.flags = flags; down.post(tap: .cghidEventTap)',
+      '  }',
+      '  if let up = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: false) {',
+      '    up.flags = flags; up.post(tap: .cghidEventTap)',
+      '  }',
+      '}',
+      'sendKey(9, .maskCommand)',
+      'usleep(140_000)',
+      'sendKey(36, [])',
+      'print("DISPATCHED_SAME_CONVERSATION")'
+    ].join('\n');
+
+    try {
+      const res = spawnSync('swift', ['-e', swiftScript], { encoding: 'utf8', timeout: 8000 });
+      if (res.status === 0) {
+        return { dispatched: true, copied, method: 'macos_ax_prompt', needsAccessibility: false };
+      }
+      const stderr = String(res.stderr || res.error?.message || '').trim();
+      const needsAccessibility = res.status === 2 || /NEEDS_ACCESSIBILITY|-1719|-25211|assistive|not allowed/i.test(stderr);
+      return {
+        dispatched: false,
+        copied,
+        needsAccessibility,
+        error: stderr || `swift AX dispatch exited with status ${res.status}`
+      };
+    } catch (err) {
+      const msg = String(err && err.message || err || '');
+      return {
+        dispatched: false,
+        copied,
+        needsAccessibility: /-1719|assistive|not allowed/i.test(msg),
+        error: msg
+      };
+    }
+  }
+
+  return {
+    dispatched: false,
+    copied,
+    needsAccessibility: false,
+    error: 'Auto-submit requires macOS Accessibility or manual paste'
+  };
 }
 
 /**
@@ -86,20 +846,58 @@ function countWorkspaceMentions(text, targetPath) {
 function findTargetBrainDirs(data, rootDir = REPO_ROOT) {
   const homeDir = process.env.HOME || process.env.USERPROFILE || '';
   const brainBase = path.join(homeDir, '.gemini', 'antigravity', 'brain');
-  if (!fs.existsSync(brainBase)) return [];
+  const fallbackDirs = [];
+  if (process.env.ANTIGRAVITY_BRAIN_DIR && fs.existsSync(process.env.ANTIGRAVITY_BRAIN_DIR)) {
+    fallbackDirs.push(process.env.ANTIGRAVITY_BRAIN_DIR);
+  }
+  if (data && data.meta && data.meta.lastBrainDir && fs.existsSync(data.meta.lastBrainDir) && !fallbackDirs.includes(data.meta.lastBrainDir)) {
+    let safeLastBrain = true;
+    try {
+      const resolvedForFallback = path.resolve(rootDir);
+      const lbHtml = path.join(data.meta.lastBrainDir, 'backlog.html');
+      if (fs.existsSync(lbHtml)) {
+        const rrMatch = fs.readFileSync(lbHtml, 'utf8').match(/"repoRoot":("(?:[^"\\]|\\.)*")/);
+        if (rrMatch) {
+          const recordedRoot = JSON.parse(rrMatch[1]);
+          if (path.resolve(recordedRoot) !== resolvedForFallback && fs.existsSync(recordedRoot)) {
+            safeLastBrain = false;
+          }
+        }
+      }
+    } catch {}
+    if (safeLastBrain) fallbackDirs.push(data.meta.lastBrainDir);
+  }
+  if (!fs.existsSync(brainBase)) return fallbackDirs;
 
   try {
-    const entries = fs.readdirSync(brainBase, { withFileTypes: true });
     const resolvedRoot = path.resolve(rootDir);
+    const cacheKey = `${homeDir}::${resolvedRoot}`;
+    const now = Date.now();
+    let brainBaseMtime = 0;
+    try { brainBaseMtime = fs.statSync(brainBase).mtimeMs; } catch {}
+    const cachedDirs = BRAIN_TARGET_DIRS_CACHE.get(cacheKey);
+    if (cachedDirs && cachedDirs.brainBaseMtime === brainBaseMtime && (now - cachedDirs.at) < 2500) {
+      return cachedDirs.dirs;
+    }
+
+    const entries = fs.readdirSync(brainBase, { withFileTypes: true });
     const displayProject = getDisplayProjectName(data, resolvedRoot);
     const projectSlug = (data && data.project) || path.basename(resolvedRoot).toLowerCase().replace(/[^a-z0-9]/g, '_');
     const escapedHome = homeDir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const homeProjRegex = homeDir
-      ? new RegExp(`${escapedHome}/(?!\\.|Library/)(?:[^/"'\\\\\\s\`]+/){1,2}`, 'g')
+      ? new RegExp(`${escapedHome}/(?:\\.gemini/antigravity/worktrees/[^/"'\\\\\\s\`]+/[^/"'\\\\\\s\`]+|(?:Documents|Pictures|Projects|Desktop|Developer|src|workspace)/[^/"'\\\\\\s\`]+|(?!\\.|Library/)[^/"'\\\\\\s\`]+)`, 'g')
       : null;
 
+    let siblingDirs = [];
+    try {
+      const parentOfRoot = path.dirname(resolvedRoot);
+      siblingDirs = fs.readdirSync(parentOfRoot, { withFileTypes: true })
+        .filter(d => d.isDirectory() && !d.name.startsWith('.'))
+        .map(d => path.resolve(parentOfRoot, d.name))
+        .filter(p => p !== resolvedRoot && !resolvedRoot.startsWith(p + path.sep) && !p.startsWith(resolvedRoot + path.sep));
+    } catch {}
+
     const candidates = [];
-    const now = Date.now();
 
     for (const entry of entries) {
       if (!entry.isDirectory() || entry.name.startsWith('.') || entry.name === 'tempmediaStorage') continue;
@@ -108,34 +906,63 @@ function findTargetBrainDirs(data, rootDir = REPO_ROOT) {
       const existingBacklogHtml = path.join(dirPath, 'backlog.html');
 
       let mtime = 0;
+      let tSize = 0;
+      const hasTranscript = fs.existsSync(transcriptPath);
       try {
-        const stat = fs.statSync(fs.existsSync(transcriptPath) ? transcriptPath : dirPath);
+        const stat = fs.statSync(hasTranscript ? transcriptPath : dirPath);
         mtime = stat.mtimeMs;
+        tSize = stat.size || 0;
       } catch {}
 
       let myCount = 0;
       let maxOther = 0;
-      if (fs.existsSync(transcriptPath)) {
+      if (hasTranscript) {
         try {
-          const fullText = fs.readFileSync(transcriptPath, 'utf8');
-          myCount = countWorkspaceMentions(fullText, resolvedRoot);
-
-          if (homeProjRegex) {
-            const otherCounts = {};
-            let m;
-            homeProjRegex.lastIndex = 0;
-            while ((m = homeProjRegex.exec(fullText)) !== null) {
-              const candidatePath = path.resolve(m[0]);
-              if (
-                candidatePath !== resolvedRoot &&
-                !resolvedRoot.startsWith(candidatePath + path.sep) &&
-                !candidatePath.startsWith(resolvedRoot + path.sep)
-              ) {
-                otherCounts[candidatePath] = (otherCounts[candidatePath] || 0) + 1;
+          const cachedT = BRAIN_TRANSCRIPT_MENTION_CACHE.get(transcriptPath);
+          let pathCounts = null;
+          if (cachedT && cachedT.mtime === mtime && cachedT.size === tSize) {
+            pathCounts = cachedT.pathCounts;
+          } else {
+            pathCounts = new Map();
+            const sampleText = readBoundedFileSample(transcriptPath, 131072);
+            pathCounts.set(resolvedRoot, countWorkspaceMentions(sampleText, resolvedRoot));
+            for (const sibPath of siblingDirs) {
+              const sc = countWorkspaceMentions(sampleText, sibPath);
+              if (sc > 0) pathCounts.set(sibPath, sc);
+            }
+            if (homeProjRegex) {
+              let m;
+              homeProjRegex.lastIndex = 0;
+              while ((m = homeProjRegex.exec(sampleText)) !== null) {
+                const candidatePath = path.resolve(m[0]);
+                if (!pathCounts.has(candidatePath)) {
+                  if (fs.existsSync(candidatePath)) {
+                    pathCounts.set(candidatePath, 1);
+                  } else {
+                    pathCounts.set(candidatePath, -1);
+                  }
+                } else {
+                  const prev = pathCounts.get(candidatePath);
+                  if (prev > 0) pathCounts.set(candidatePath, prev + 1);
+                }
               }
             }
-            for (const c of Object.values(otherCounts)) {
-              if (c > maxOther) maxOther = c;
+            BRAIN_TRANSCRIPT_MENTION_CACHE.set(transcriptPath, { mtime, size: tSize, pathCounts });
+          }
+
+          myCount = pathCounts.has(resolvedRoot)
+            ? Math.max(0, pathCounts.get(resolvedRoot))
+            : countWorkspaceMentions(readBoundedFileSample(transcriptPath, 131072), resolvedRoot);
+          pathCounts.set(resolvedRoot, myCount);
+
+          for (const [candPath, cnt] of pathCounts.entries()) {
+            if (
+              cnt > 0 &&
+              candPath !== resolvedRoot &&
+              !resolvedRoot.startsWith(candPath + path.sep) &&
+              !candPath.startsWith(resolvedRoot + path.sep)
+            ) {
+              if (cnt > maxOther) maxOther = cnt;
             }
           }
         } catch {}
@@ -145,29 +972,48 @@ function findTargetBrainDirs(data, rootDir = REPO_ROOT) {
       let ownedByOther = false;
       if (fs.existsSync(existingBacklogHtml)) {
         try {
-          const htmlText = fs.readFileSync(existingBacklogHtml, 'utf8');
-          const repoRootTag = `"repoRoot":${JSON.stringify(resolvedRoot)}`;
-          if (htmlText.includes(repoRootTag)) {
-            ownsExisting = true;
-          } else if (htmlText.includes('"repoRoot":')) {
-            ownedByOther = true;
+          const hStat = fs.statSync(existingBacklogHtml);
+          const cachedH = BRAIN_HTML_OWNER_CACHE.get(existingBacklogHtml);
+          let recordedRoot = null;
+          let htmlSample = '';
+          if (cachedH && cachedH.mtime === hStat.mtimeMs && cachedH.size === hStat.size) {
+            recordedRoot = cachedH.recordedRoot;
+            htmlSample = cachedH.htmlSample;
           } else {
-            const htmlSample = htmlText.slice(0, 4000);
-            if (
-              htmlSample.includes(`<title>${displayProject} Backlog`) ||
-              htmlSample.includes(`"project":"${projectSlug}"`)
-            ) {
+            const sample = fs.readFileSync(existingBacklogHtml, 'utf8');
+            htmlSample = sample.slice(0, 4000);
+            const rrMatch = sample.match(/"repoRoot":("(?:[^"\\]|\\.)*")/);
+            if (rrMatch) {
+              try { recordedRoot = path.resolve(JSON.parse(rrMatch[1])); } catch {}
+            }
+            BRAIN_HTML_OWNER_CACHE.set(existingBacklogHtml, {
+              mtime: hStat.mtimeMs,
+              size: hStat.size,
+              recordedRoot,
+              htmlSample
+            });
+          }
+
+          if (recordedRoot) {
+            if (recordedRoot === resolvedRoot) {
               ownsExisting = true;
-            } else if (htmlSample.includes('Backlog & Sprint Board</title>')) {
+            } else if (fs.existsSync(recordedRoot)) {
               ownedByOther = true;
             }
+          } else if (
+            htmlSample.includes(`<title>${displayProject} Backlog`) ||
+            htmlSample.includes(`"project":"${projectSlug}"`)
+          ) {
+            ownsExisting = true;
+          } else if (htmlSample.includes('Backlog & Sprint Board</title>')) {
+            ownedByOther = true;
           }
         } catch {}
       }
 
+      let isOwnedByProject = ownsExisting && !ownedByOther;
       const isDominantWorkspace = myCount > 0 && myCount >= maxOther;
-      const isOwnedByProject = ownsExisting && !ownedByOther && (myCount > 0 || maxOther === 0);
-      const isBrandNewUnassigned = myCount === 0 && maxOther === 0 && !ownedByOther && (now - mtime < 15 * 60 * 1000);
+      const isBrandNewUnassigned = myCount === 0 && maxOther === 0 && !ownedByOther && !ownsExisting && (now - mtime < 15 * 60 * 1000);
 
       candidates.push({
         dirPath,
@@ -185,20 +1031,26 @@ function findTargetBrainDirs(data, rootDir = REPO_ROOT) {
       return b.mtime - a.mtime;
     });
 
+    const rememberResult = (dirs) => {
+      BRAIN_TARGET_DIRS_CACHE.set(cacheKey, { brainBaseMtime, at: now, dirs });
+      return dirs;
+    };
+
     const matchedDirs = candidates.filter(c => c.matched).map(c => c.dirPath);
     if (matchedDirs.length > 0) {
-      return matchedDirs;
+      return rememberResult(matchedDirs);
     }
 
-    const withMentions = candidates.find(c => c.myCount > 0);
-    if (withMentions) return [withMentions.dirPath];
+    // Never hijack a brain directory owned or dominated by another existing repository!
+    const withMentions = candidates.find(c => c.myCount > 0 && !c.ownedByOther && c.myCount >= c.maxOther);
+    if (withMentions) return rememberResult([withMentions.dirPath]);
 
     const unownedRecent = candidates.find(c => !c.ownsExisting && !c.ownedByOther && c.maxOther === 0);
-    if (unownedRecent) return [unownedRecent.dirPath];
+    if (unownedRecent) return rememberResult([unownedRecent.dirPath]);
 
-    return [];
+    return rememberResult(fallbackDirs);
   } catch {
-    return [];
+    return fallbackDirs;
   }
 }
 
@@ -263,6 +1115,7 @@ function ensureTaskActionItems(task) {
       }
       return {
         id: item.id || `${task.id}-ACT-${idx + 1}`,
+        ...(item.childTicketId ? { childTicketId: String(item.childTicketId) } : {}),
         text: String(item.text || item.title || '').trim(),
         owner: item.owner === 'user' || item.assignee === 'user' ? 'user' : 'antigravity',
         done: Boolean(item.done || item.completed || task.status === 'done')
@@ -337,7 +1190,7 @@ function ensureTaskActionItems(task) {
 }
 
 // Self-healing ingestion of tickets from implementation_plan.md
-function extractPlanTicketsFromMarkdown(planRaw, rootDir = REPO_ROOT) {
+function extractPlanTicketsFromMarkdown(planRaw, rootDir = REPO_ROOT, existingTasks = []) {
   if (!planRaw || typeof planRaw !== 'string') return [];
   const results = [];
   const seenIds = new Set();
@@ -354,7 +1207,7 @@ function extractPlanTicketsFromMarkdown(planRaw, rootDir = REPO_ROOT) {
         }
       }
     }
-    const backtickFileRe = /`((?:src|server|bricks|apps|scripts|tests|public|schema|caddy)\/[^`\s]+)`/g;
+    const backtickFileRe = /`((?:src|server|bricks|apps|scripts|tests|public|schema|caddy|lib|bin|skills|templates)\/[^`\s]+)`/g;
     while ((m = backtickFileRe.exec(block)) !== null) {
       if (!files.includes(m[1])) files.push(m[1]);
     }
@@ -367,14 +1220,14 @@ function extractPlanTicketsFromMarkdown(planRaw, rootDir = REPO_ROOT) {
   while ((hm = headingRe.exec(planRaw)) !== null) {
     const rawHeading = hm[1].replace(/`/g, '').trim();
     const body = hm[2] || '';
-    const idMatch = rawHeading.match(/\b((?:FEAT|BUG|QA|REFACTOR|UX|AUTH-INFRA)-\d+)\b/i);
+    const idMatch = rawHeading.match(/\b((?:FEAT|BUG|QA|REFACTOR|UX|AUTH-INFRA)-\d+(?:-ACT-\d+)?)\b/i);
     if (!idMatch) continue;
     const id = idMatch[1].toUpperCase();
     if (seenIds.has(id)) continue;
     seenIds.add(id);
 
     let title = rawHeading
-      .replace(/^\[?(?:FEAT|BUG|QA|REFACTOR|UX|AUTH-INFRA)-\d+\]?\s*[:·—-]?\s*/i, '')
+      .replace(/^\[?(?:FEAT|BUG|QA|REFACTOR|UX|AUTH-INFRA)-\d+(?:-ACT-\d+)?\]?\s*[:·—-]?\s*/i, '')
       .replace(/\*\(Completed & Verified Baseline\)\*/i, '')
       .trim();
     if (!title || title.startsWith('-')) {
@@ -412,7 +1265,7 @@ function extractPlanTicketsFromMarkdown(planRaw, rootDir = REPO_ROOT) {
   let tm;
   while ((tm = tableRowRe.exec(planRaw)) !== null) {
     const row = tm[1];
-    const idMatch = row.match(/\b((?:FEAT|BUG|QA|REFACTOR|UX)-\d+)\b/i);
+    const idMatch = row.match(/\b((?:FEAT|BUG|QA|REFACTOR|UX)-\d+(?:-ACT-\d+)?)\b/i);
     if (!idMatch) continue;
     const id = idMatch[1].toUpperCase();
     if (seenIds.has(id)) continue;
@@ -433,7 +1286,7 @@ function extractPlanTicketsFromMarkdown(planRaw, rootDir = REPO_ROOT) {
   }
 
   // 3. Scan bullet points under Goal Description / Planning Scope (`- **[FEAT-245] Title** ...: Desc`)
-  const bulletRe = /^[\s*-]+\*\*\[?((?:FEAT|BUG|QA|REFACTOR|UX)-\d+)\]?\s+([^*]+)\*\*([^\n]*)/gm;
+  const bulletRe = /^[\s*-]+\*\*\[?((?:FEAT|BUG|QA|REFACTOR|UX)-\d+(?:-ACT-\d+)?)\]?\s+([^*]+)\*\*([^\n]*)/gm;
   let bm;
   while ((bm = bulletRe.exec(planRaw)) !== null) {
     const id = bm[1].toUpperCase();
@@ -454,6 +1307,71 @@ function extractPlanTicketsFromMarkdown(planRaw, rootDir = REPO_ROOT) {
     });
   }
 
+  // 4. H1 / Ad-Hoc `/plan` Fallback: If no explicit ticket IDs were found in sections/tables/bullets,
+  //    extract explicit ID from H1 or auto-mint the next sequential FEAT-/BUG- ticket from the H1 plan title!
+  if (results.length === 0) {
+    const h1Match = planRaw.match(/^#\s+([^\n]+)/m);
+    if (h1Match) {
+      const rawH1 = h1Match[1].replace(/`/g, '').trim();
+      const explicitH1Id = rawH1.match(/\b((?:FEAT|BUG|QA|REFACTOR|UX)-\d+(?:-ACT-\d+)?)\b/i);
+      const cleanTitle = rawH1
+        .replace(/^Implementation Plan\s*[—:-]\s*/i, '')
+        .replace(/\(\s*(?:FEAT|BUG|QA|REFACTOR|UX)-\d+(?:-ACT-\d+)?\s*\)\s*$/i, '')
+        .replace(/^\[?(?:FEAT|BUG|QA|REFACTOR|UX)-\d+(?:-ACT-\d+)?\]?\s*[:·—-]?\s*/i, '')
+        .trim();
+
+      if (cleanTitle && cleanTitle.length >= 4 && !/^(implementation plan|planned implementation|plan)$/i.test(cleanTitle)) {
+        const goalMatch = planRaw.match(/^##\s+(?:1\.\s+)?Goal Description\s*\r?\n([\s\S]*?)(?=\r?\n##\s+|\r?\n---\s*$|$)/im);
+        const goalDesc = goalMatch
+          ? goalMatch[1]
+              .split('\n')
+              .map(l => l.replace(/^[-*]\s+/, '').trim())
+              .filter(l => l && !l.startsWith('>') && !l.startsWith('```') && !l.startsWith('<!--'))
+              .join(' ')
+              .slice(0, 360)
+          : cleanTitle;
+
+        const isBug = /\b(fix|bug|regression|crash|broken|error|hotfix)\b/i.test(cleanTitle);
+        let resolvedId = explicitH1Id ? explicitH1Id[1].toUpperCase() : '';
+        if (!resolvedId) {
+          const matchingExisting = Array.isArray(existingTasks)
+            ? existingTasks.find(t => String(t.title || '').toLowerCase().trim() === cleanTitle.toLowerCase().trim())
+            : null;
+          if (matchingExisting && matchingExisting.id) {
+            resolvedId = String(matchingExisting.id).toUpperCase();
+          } else {
+            const prefix = isBug ? 'BUG' : 'FEAT';
+            const idRe = new RegExp(`^${prefix}-(\\d+)$`, 'i');
+            const maxNum = (Array.isArray(existingTasks) ? existingTasks : []).reduce((max, t) => {
+              const m = String(t.id || '').match(idRe);
+              return m ? Math.max(max, parseInt(m[1], 10)) : max;
+            }, 100);
+            resolvedId = `${prefix}-${maxNum + 1}`;
+          }
+        }
+
+        const components = extractFilesFromBlock(planRaw);
+        const prioMatch = `${rawH1} ${goalDesc}`.match(/\b(P0|P1|P2|P3|HIGH|MEDIUM|LOW)\b/i);
+        const rawPrio = prioMatch ? prioMatch[1].toLowerCase() : (isBug ? 'high' : 'medium');
+        const priority = rawPrio === 'p0' || rawPrio === 'p1' || rawPrio === 'high'
+          ? 'high'
+          : rawPrio === 'p3' || rawPrio === 'low'
+            ? 'low'
+            : 'medium';
+
+        results.push({
+          id: resolvedId,
+          type: resolvedId.startsWith('BUG-') ? 'bug' : 'feature',
+          title: cleanTitle,
+          priority,
+          components,
+          description: goalDesc || cleanTitle,
+          isAdHocPlan: !explicitH1Id
+        });
+      }
+    }
+  }
+
   return results;
 }
 
@@ -468,24 +1386,53 @@ function selfHealPlanTicketsIntoBacklog(data, rootDir = REPO_ROOT) {
     for (const bd of brainDirs) {
       const bp = path.join(bd, 'implementation_plan.md');
       if (fs.existsSync(bp) && !candidateFiles.includes(bp)) {
-        candidateFiles.unshift(bp);
+        candidateFiles.push(bp);
       }
     }
   } catch {}
 
+  candidateFiles.sort((a, b) => {
+    try {
+      return fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs;
+    } catch {
+      return 0;
+    }
+  });
+
   let addedOrHealed = 0;
-  for (const planFile of candidateFiles) {
+  const activePlanIds = [];
+  let foundPrimaryActivePlan = false;
+  let realRoot = path.resolve(rootDir);
+  try { realRoot = fs.realpathSync(realRoot); } catch {}
+  for (let idx = 0; idx < candidateFiles.length; idx++) {
+    const planFile = candidateFiles[idx];
     try {
       const raw = fs.readFileSync(planFile, 'utf8');
-      const extracted = extractPlanTicketsFromMarkdown(raw, rootDir);
+      if (raw.slice(0, 600).includes('<!-- antigravity-planning-sync -->')) {
+        continue;
+      }
+      let planMtimeMs = 0;
+      try { planMtimeMs = fs.statSync(planFile).mtimeMs; } catch {}
+      const resolvedRoot = path.resolve(rootDir);
+      const hasFileLinks = /file:\/\/\/(?:Users|home)\/[^\s)"'`]+/.test(raw);
+      if (hasFileLinks && !raw.includes(resolvedRoot) && !raw.includes(realRoot)) {
+        continue;
+      }
+      const isPrimaryActivePlan = !foundPrimaryActivePlan;
+      foundPrimaryActivePlan = true;
+      const extracted = extractPlanTicketsFromMarkdown(raw, rootDir, data.tasks);
       for (const item of extracted) {
         const existing = data.tasks.find(t => String(t.id).toUpperCase() === item.id);
         if (!existing) {
+          const actMatch = item.id.match(/^((?:FEAT|BUG|QA|REFACTOR|UX|AUTH-INFRA)-\d+)-ACT-(\d+)$/i);
           const newTask = {
             id: item.id,
+            ...(actMatch ? { parentId: actMatch[1].toUpperCase(), isActionChild: true, actionIndex: parseInt(actMatch[2], 10) } : {}),
             type: item.type || 'feature',
             title: item.title,
-            status: 'todo',
+            status: 'ready',
+            liveActivity: 'awaiting_approval',
+            plannedAt: new Date().toISOString(),
             priority: item.priority || 'medium',
             components: item.components || [],
             attachments: [],
@@ -496,23 +1443,104 @@ function selfHealPlanTicketsIntoBacklog(data, rootDir = REPO_ROOT) {
               `Verify deterministic tests and lint checks for [${item.id}]`
             ]
           };
+          recordTaskStateTransition(newTask, 'ready', 'awaiting_approval');
           ensureTaskActionItems(newTask);
+          autoAnnotateTicket(newTask, rootDir);
+          stampTaskBranch(newTask, rootDir);
           data.tasks.push(newTask);
+          if (actMatch) {
+            const parentTask = data.tasks.find(t => String(t.id).toUpperCase() === actMatch[1].toUpperCase());
+            if (parentTask) {
+              ensureTaskActionItems(parentTask);
+              if (!parentTask.actionItems.some(a => String(a.childTicketId || '').toUpperCase() === newTask.id || String(a.text || '').toUpperCase().includes(`[${newTask.id}]`))) {
+                parentTask.actionItems.push({
+                  id: newTask.id,
+                  childTicketId: newTask.id,
+                  text: `[${newTask.id}] ${newTask.title}`,
+                  owner: inferActionItemOwner(newTask.title, parentTask),
+                  done: false
+                });
+              }
+              parentTask.childTicketIds = Array.from(new Set([...(parentTask.childTicketIds || []), newTask.id]));
+            }
+          }
           addedOrHealed++;
-        } else if (!existing.title || existing.title.startsWith('-')) {
-          existing.title = item.title;
-          if (!existing.description) existing.description = item.description;
-          ensureTaskActionItems(existing);
-          addedOrHealed++;
+          if (isPrimaryActivePlan && !activePlanIds.includes(newTask.id)) {
+            activePlanIds.push(newTask.id);
+          }
+        } else {
+          let changed = false;
+          if (!existing.title || existing.title.startsWith('-')) {
+            existing.title = item.title;
+            if (!existing.description) existing.description = item.description;
+            changed = true;
+          }
+          const planUpdatedSinceLock = !existing.planningStartedAt
+            || (planMtimeMs > 0 && Math.ceil(planMtimeMs) >= (Date.parse(existing.planningStartedAt) - 1000));
+          const isPlanningLocked = Boolean(existing.planningLocked || existing.liveActivity === 'planning');
+          if (isPrimaryActivePlan && ((existing.status === 'todo' && !isPlanningLocked) || (isPlanningLocked && planUpdatedSinceLock))) {
+            recordTaskStateTransition(existing, 'ready', 'awaiting_approval');
+            changed = true;
+          }
+          if (changed) {
+            ensureTaskActionItems(existing);
+            autoAnnotateTicket(existing, rootDir);
+            stampTaskBranch(existing, rootDir);
+            addedOrHealed++;
+          }
+          if (isPrimaryActivePlan && !activePlanIds.includes(existing.id)) {
+            activePlanIds.push(existing.id);
+          }
+        }
+      }
+
+      if (isPrimaryActivePlan && planMtimeMs > 0) {
+        const activeIdSet = new Set(
+          (Array.isArray(data.activePlanTaskIds) ? data.activePlanTaskIds : []).map(id => String(id).toUpperCase())
+        );
+        for (const activeTask of data.tasks) {
+          if (!activeTask) continue;
+          const upperId = String(activeTask.id || '').toUpperCase();
+          const isInActiveIds = activeIdSet.has(upperId);
+          if (activeTask.status === 'done') {
+            const escapedDoneId = upperId.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&');
+            const rawMentionsDoneId = Boolean(upperId && new RegExp(`\\b${escapedDoneId}\\b`, 'i').test(raw));
+            if (isInActiveIds && !activePlanIds.includes(activeTask.id) && (extracted.length === 0 || rawMentionsDoneId)) {
+              activePlanIds.push(activeTask.id);
+            }
+            continue;
+          }
+          const isPlanningLocked = Boolean(activeTask.planningLocked || activeTask.liveActivity === 'planning');
+          if (!isInActiveIds && !isPlanningLocked) continue;
+          const escapedId = upperId.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&');
+          const rawMentionsTaskId = Boolean(upperId && new RegExp(`\\b${escapedId}\\b`, 'i').test(raw));
+          const planUpdatedSinceLock = !activeTask.planningStartedAt
+            || Math.ceil(planMtimeMs) >= (Date.parse(activeTask.planningStartedAt) - 1000);
+          if (isPlanningLocked && planUpdatedSinceLock && (isInActiveIds || rawMentionsTaskId)) {
+            recordTaskStateTransition(activeTask, 'ready', 'awaiting_approval');
+            ensureTaskActionItems(activeTask);
+            autoAnnotateTicket(activeTask, rootDir);
+            stampTaskBranch(activeTask, rootDir);
+            addedOrHealed++;
+          }
+          if (isInActiveIds && !activePlanIds.includes(activeTask.id)) {
+            if (extracted.length === 0 || rawMentionsTaskId || isPlanningLocked) {
+              activePlanIds.push(activeTask.id);
+            }
+          }
         }
       }
     } catch {}
+  }
+
+  if (activePlanIds.length > 0) {
+    data.activePlanTaskIds = activePlanIds;
   }
   return addedOrHealed;
 }
 
 // Load backlog JSON
-function loadBacklog(rootDir = REPO_ROOT) {
+function loadBacklog(rootDir = REPO_ROOT, opts = {}) {
   const jsonPath = path.join(rootDir, 'docs', 'backlog.json');
   const fallbackName = path.basename(rootDir);
   if (!fs.existsSync(jsonPath)) {
@@ -531,7 +1559,9 @@ function loadBacklog(rootDir = REPO_ROOT) {
         ensureTaskActionItems(t);
       }
     }
-    selfHealPlanTicketsIntoBacklog(parsed, rootDir);
+    if (!opts.skipSelfHeal) {
+      selfHealPlanTicketsIntoBacklog(parsed, rootDir);
+    }
     return parsed;
   } catch (err) {
     console.error(`❌ Failed to parse ${jsonPath}:`, err.message);
@@ -542,6 +1572,7 @@ function loadBacklog(rootDir = REPO_ROOT) {
 // Save backlog JSON
 function saveBacklog(data, rootDir = REPO_ROOT) {
   const jsonPath = path.join(rootDir, 'docs', 'backlog.json');
+  BRIDGE_BACKLOG_POLL_CACHE.delete(path.resolve(rootDir));
   selfHealPlanTicketsIntoBacklog(data, rootDir);
   if (Array.isArray(data.tasks)) {
     for (const t of data.tasks) {
@@ -897,10 +1928,144 @@ function sortColumnTasksServer(tasks, sortMode = 'custom') {
   return indexed.map(x => x.t);
 }
 
-function renderCardServer(task) {
+function computeTicketCreditAdviceServer(task) {
+  const text = task
+    ? `${task.id || ''} ${task.title || ''} ${task.description || ''} ${task.spec || ''} ${(task.components || []).join(' ')}`.toLowerCase()
+    : '';
+  const compCount = task && Array.isArray(task.components) ? task.components.length : 0;
+  const prio = String((task && task.priority) || 'medium').toLowerCase();
+  const type = String((task && task.type) || 'feature').toLowerCase();
+  const status = String((task && task.status) || 'todo').toLowerCase();
+
+  const isSwarm = /\b(swarm|multi-repo|all repos|parallel|migration across|5 repositories|cross-repo)\b/.test(text) || compCount >= 6;
+  const isHighRisk = /\b(oauth|auth|security|schema|migration|concurrency|race|webgl|worker|stripe|billing|brick|architect|p0|production)\b/.test(text);
+  const isMicro = /\b(copy|typo|label|css|color|badge|sort|readme|comment|spacing|padding|icon)\b/.test(text) && compCount <= 1 && prio !== 'high';
+
+  if (status === 'ready') {
+    if (isMicro || prio === 'low') {
+      return {
+        pillClass: 'bg-emerald-500/20 text-emerald-200 border-emerald-400/50 hover:border-emerald-300',
+        shortBadge: '🎯 READY · Run Direct on Flash (Low/Med) · Skip Argon!'
+      };
+    }
+    return {
+      pillClass: 'bg-emerald-500/20 text-emerald-200 border-emerald-400/50 hover:border-emerald-300',
+      shortBadge: '🎯 READY · Switch DOWN → Neon (Med) / Sonnet 5.5 (Save 65%)'
+    };
+  }
+  if (isSwarm) {
+    return {
+      pillClass: 'bg-fuchsia-500/15 text-fuchsia-300 border-fuchsia-500/35 hover:border-fuchsia-400',
+      shortBadge: '🎛️ Orchestrator (Carbon/Neon) · Plan & Move to READY'
+    };
+  }
+  if (compCount >= 3 || prio === 'high' || isHighRisk || type === 'refactor') {
+    return {
+      pillClass: 'bg-purple-500/15 text-purple-300 border-purple-500/35 hover:border-purple-400',
+      shortBadge: '📐 Needs Plan First · Argon/Opus → Moves to READY'
+    };
+  }
+  if (isMicro || prio === 'low') {
+    return {
+      pillClass: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35 hover:border-emerald-400',
+      shortBadge: '⚡ Skip /plan → Mark READY or Direct on Flash (Low)'
+    };
+  }
+  return {
+    pillClass: 'bg-sky-500/15 text-sky-300 border-sky-500/35 hover:border-sky-400',
+    shortBadge: '⚙️ Gemini 4 Neon (Med) / Sonnet 5.5 · Direct Start'
+  };
+}
+
+function autoAnnotateTicket(task, rootDir = REPO_ROOT) {
+  if (!task || typeof task !== 'object') return task;
+  const text = `${task.title || ''} ${task.description || ''} ${task.spec || ''}`.toLowerCase();
+
+  // 1. Infer normalized type if still default 'feature' and title suggests bug/ux/qa/refactor
+  if (!task.type || task.type === 'feature' || task.type === 'feat') {
+    if (/\b(bug|fix|regression|crash|broken|error|fail|mismatch)\b/.test(text) || String(task.id || '').startsWith('BUG-')) {
+      task.type = 'bug';
+    } else if (/\b(ux|ui|kanban|modal|button|pill|layout|css|theme|drag|sort)\b/.test(text) || String(task.id || '').startsWith('UX-')) {
+      task.type = 'ux';
+    } else if (/\b(qa|e2e|test suite|playwright|verification|audit)\b/.test(text) || String(task.id || '').startsWith('QA-')) {
+      task.type = 'qa';
+    } else if (/\b(refactor|cleanup|extract|reorganize)\b/.test(text)) {
+      task.type = 'refactor';
+    } else {
+      task.type = 'feature';
+    }
+  }
+
+  // 2. Deterministically infer target codebase components (0 AI tokens) if empty
+  if (!Array.isArray(task.components) || task.components.length === 0) {
+    const inferred = [];
+    const scanDirs = ['src', 'server', 'scripts', 'lib', 'skills', 'bricks', 'docs'];
+    const words = text
+      .replace(/[^a-z0-9_./-]/g, ' ')
+      .split(/\s+/)
+      .filter(w => w.length >= 4 && !/^(feat|task|with|from|into|that|this|have|only|when|make|sure|add|move|push|button|column|ticket)$/.test(w));
+
+    for (const d of scanDirs) {
+      const fullDir = path.join(rootDir, d);
+      if (!fs.existsSync(fullDir)) continue;
+      for (const f of walkDirectoryFiles(fullDir).slice(0, 120)) {
+        const rel = path.relative(rootDir, f);
+        const base = path.basename(f).toLowerCase();
+        const stem = base.replace(/\.[^.]+$/, '');
+        if (
+          text.includes(rel.toLowerCase()) ||
+          (stem.length >= 4 && text.includes(stem)) ||
+          words.some(w => stem.includes(w))
+        ) {
+          if (!inferred.includes(rel)) inferred.push(rel);
+        }
+        if (inferred.length >= 4) break;
+      }
+      if (inferred.length >= 4) break;
+    }
+    task.components = inferred;
+  }
+
+  // 3. Populate baseline verifiable acceptance criteria if empty
+  if (!Array.isArray(task.acceptanceCriteria) || task.acceptanceCriteria.length === 0) {
+    const criteria = [
+      `Implement and verify ${task.title}${task.components.length > 0 ? ` across ${task.components.join(', ')}` : ''}`
+    ];
+    if (task.type === 'bug' || String(task.id || '').startsWith('BUG-')) {
+      criteria.push('Add both a non-regression unit/component test and an E2E test verifying the fix');
+    } else {
+      criteria.push('Pass deterministic lint, typecheck, and automated test verification (npm test)');
+    }
+    task.acceptanceCriteria = criteria;
+  }
+
+  // 4. Attach Credit-ROI & Optimal AGY Model annotations
+  const compCount = Array.isArray(task.components) ? task.components.length : 0;
+  const prio = String(task.priority || 'medium').toLowerCase();
+  const isComplex = compCount >= 3 || prio === 'high' || task.type === 'refactor';
+  const isMicro = compCount <= 1 && prio === 'low';
+
+  task.annotations = {
+    annotatedAt: new Date().toISOString(),
+    complexityTier: isComplex ? 'tier3_two_stage_plan' : isMicro ? 'tier1_micro' : 'tier2_standard',
+    recommendedPlanModel: isComplex ? 'Gemini 4 Argon (High) / Gemini 4 Carbon (High)' : 'Gemini 4 Neon (Medium)',
+    recommendedCodeModel: isMicro ? 'Gemini 3.8 Flash (Medium) / GPT-OSS 120B (Medium)' : 'Gemini 4 Neon (Medium) / Claude Sonnet 5.5 (Medium)',
+    estimatedSavings: isComplex ? '55%–80% via Two-Stage Split Routing (Plan -> READY -> Code)' : '45%–65% via Workhorse Execution'
+  };
+
+  ensureTaskActionItems(task);
+  return task;
+}
+
+const AGY_RECORD_AUDIO_SVG = '<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>';
+const AGY_STOP_AUDIO_SVG = '<svg class="w-3 h-3" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>';
+const AGY_SPINNER_SVG = '<svg class="w-3.5 h-3.5 animate-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>';
+
+function renderCardServer(task, allTasks = []) {
   const isDone = task.status === 'done';
   const isInProgress = task.status === 'in_progress' || task.status === 'testing';
-  const colKey = isDone ? 'done' : isInProgress ? 'in_progress' : 'todo';
+  const isReady = task.status === 'ready';
+  const colKey = isDone ? 'done' : isInProgress ? 'in_progress' : isReady ? 'ready' : 'todo';
   const safeIdAttr = escapeAttrServer(task.id);
   const safeIdHtml = escapeHtmlServer(task.id);
   const safeTitleHtml = escapeHtmlServer(task.title);
@@ -923,9 +2088,14 @@ function renderCardServer(task) {
     : task.type === 'qa' ? 'QA'
     : 'TASK';
 
-  const cardBorder = isInProgress
-    ? 'border-blue-500/50 hover:border-blue-400 ring-1 ring-blue-500/20'
-    : 'border-[var(--border,#334155)] hover:border-slate-500';
+  const isPlanningLocked = Boolean(!isDone && !isInProgress && (task.planningLocked || (isReady && task.liveActivity === 'planning')));
+  const cardBorder = isPlanningLocked
+    ? 'border-slate-600/50 border-dashed bg-slate-900/60 opacity-55 grayscale-[45%] cursor-not-allowed select-none'
+    : isInProgress
+      ? 'border-blue-500/50 hover:border-blue-400 ring-1 ring-blue-500/20'
+      : isReady
+        ? 'border-purple-500/45 hover:border-purple-400 ring-1 ring-purple-500/15'
+        : 'border-[var(--border,#334155)] hover:border-slate-500';
 
   const actionItemsPreviewHtml = isInProgress
     ? `<div class="mb-2.5 bg-slate-900/90 border border-amber-500/30 hover:border-amber-400/60 rounded-lg p-2 transition cursor-pointer" onclick="openTaskInspector('${safeIdAttr}', event)" title="Click to inspect &amp; assign Action Items being waited on">
@@ -950,34 +2120,66 @@ function renderCardServer(task) {
        </div>`
     : '';
 
+  const isCollapsed = Boolean(task.collapsed);
+  const childTasks = !isDone && Array.isArray(allTasks)
+    ? allTasks.filter(c => String(c.parentId || '').toUpperCase() === String(task.id || '').toUpperCase())
+    : [];
+  const openChildCount = childTasks.filter(c => c.status !== 'done').length;
+  const hasChildren = childTasks.length > 0;
+  const canMultiSelect = (colKey === 'todo' || colKey === 'ready') && !isPlanningLocked;
+  const selectCheckboxHtml = canMultiSelect
+    ? `<input type="checkbox" data-select-id="${safeIdAttr}" onclick="toggleTicketMultiSelect('${safeIdAttr}', event)" class="w-3.5 h-3.5 rounded border-[var(--border,#475569)] accent-[var(--primary,#3b82f6)] cursor-pointer shrink-0" title="Select [${safeIdAttr}] for batch Plan or Orchestrator Code execution">`
+    : '';
+  const collapseBtnHtml = (hasChildren || task.isResidualChild || Boolean(task.parentId) || isInProgress) && !isPlanningLocked
+    ? `<button onclick="toggleCardCollapse('${safeIdAttr}', event)" class="text-xs text-slate-400 hover:text-white px-1 py-0.5 rounded hover:bg-slate-700/60 font-mono cursor-pointer" title="${isCollapsed ? 'Expand ticket details' : 'Collapse ticket details'}">${isCollapsed ? '▸' : '▾'}</button>`
+    : '';
+
   return `
-        <div data-task-id="${safeIdAttr}" data-col="${colKey}" draggable="true" ondragstart="handleDragStart(event, '${safeIdAttr}')" ondragover="handleCardDragOver(event, '${safeIdAttr}')" ondragleave="handleCardDragLeave(event)" ondrop="handleCardDrop(event, '${safeIdAttr}')" ondragend="handleDragEnd(event)" onclick="handleCardClick('${safeIdAttr}', event)" class="task-card bg-[var(--card,#1e293b)] border ${cardBorder} rounded-xl p-3 shadow-sm transition group cursor-grab active:cursor-grabbing">
-          <div class="flex items-start justify-between gap-2 mb-1.5">
+        <div data-task-id="${safeIdAttr}" data-col="${colKey}" data-planning-locked="${isPlanningLocked ? 'true' : 'false'}" draggable="${isPlanningLocked ? 'false' : 'true'}" ondragstart="handleDragStart(event, '${safeIdAttr}')" ondragover="handleCardDragOver(event, '${safeIdAttr}')" ondragleave="handleCardDragLeave(event)" ondrop="handleCardDrop(event, '${safeIdAttr}')" ondragend="handleDragEnd(event)" onclick="handleCardClick('${safeIdAttr}', event)" class="task-card bg-[var(--card,#1e293b)] border ${cardBorder} rounded-xl ${isCollapsed ? 'px-3 py-2' : 'p-3'} shadow-sm transition group ${isPlanningLocked ? 'cursor-not-allowed' : 'cursor-grab active:cursor-grabbing'} ${!isPlanningLocked && (task.isResidualChild || task.parentId) ? 'bg-slate-900/90 border-cyan-500/40' : ''}">
+          <div class="flex items-start justify-between gap-2 ${isCollapsed ? '' : 'mb-1.5'}">
             <div class="flex items-center gap-1.5 flex-wrap">
-              <span class="text-slate-500 hover:text-slate-300 cursor-grab select-none text-xs px-0.5" title="Drag to reorder or move between columns">⠿</span>
-              <span class="font-mono text-xs font-bold text-blue-400">${safeIdHtml}</span>
+              ${selectCheckboxHtml}
+              ${collapseBtnHtml}
+              <span class="text-slate-500 ${isPlanningLocked ? 'cursor-not-allowed opacity-40' : 'hover:text-slate-300 cursor-grab'} select-none text-xs px-0.5" title="${isPlanningLocked ? 'Locked while planning in READY' : 'Drag to reorder or move between columns'}">⠿</span>
+              <span class="font-mono text-xs font-bold ${task.isResidualChild || task.parentId ? 'text-cyan-300' : 'text-blue-400'}">${safeIdHtml}</span>
               <span class="badge border rounded px-1.5 py-0.5 ${prioColor}">${escapeHtmlServer(task.priority || 'med')}</span>
               <span class="badge bg-slate-700/50 text-slate-300 rounded px-1.5 py-0.5">${typeBadge}</span>
-              ${isInProgress ? `<span onclick="openTaskInspector('${safeIdAttr}', event)" class="badge bg-amber-500/20 text-amber-300 border border-amber-500/40 rounded px-1.5 py-0.5 cursor-pointer" title="Click to inspect Action Items">⏳ ${pendingActions.length} Action${pendingActions.length === 1 ? '' : 's'}</span>` : ''}
+              ${hasChildren ? `<span class="badge bg-purple-500/20 text-purple-200 border border-purple-500/40 rounded px-1.5 py-0.5" title="Child tickets under this non-completed parent">${task.coreCompleted ? `🧩 Main Done · ${openChildCount} Residual` : `🧩 ${childTasks.length} Child${childTasks.length === 1 ? '' : 'ren'} (${openChildCount} Open)`}</span>` : ''}
+              ${task.isResidualChild ? `<span class="badge bg-cyan-500/15 text-cyan-300 border border-cyan-500/35 rounded px-1.5 py-0.5">↳ Sub-Task ${escapeHtmlServer(task.residualLetter || '')}</span>` : (task.parentId ? `<span class="badge bg-cyan-500/15 text-cyan-300 border border-cyan-500/35 rounded px-1.5 py-0.5">↳ Child of ${escapeHtmlServer(task.parentId)}${task.isActionChild && task.actionIndex ? ` · ACT-${task.actionIndex}` : ''}</span>` : '')}
+              ${isPlanningLocked ? `<span class="badge bg-slate-700/60 text-slate-300 border border-slate-500/50 rounded px-1.5 py-0.5 animate-pulse" title="Agent is actively exploring &amp; planning this ticket in READY — greyed out &amp; locked until implementation_plan.md is finalized (BUG-114)">🔒 🧠 Planning... (Locked)</span>` : ''}
+              ${!isPlanningLocked && !isReady && !isInProgress && !isDone && task.annotations ? `<span class="badge bg-amber-500/15 text-amber-300 border border-amber-500/30 rounded px-1.5 py-0.5" title="Auto-annotated in TO DO (0 plan/code credits burned)">🏷️ Annotated</span>` : ''}
+              ${isReady && !isPlanningLocked ? `<span class="badge bg-purple-500/20 text-purple-300 border border-purple-500/40 rounded px-1.5 py-0.5" title="Click card to examine full Implementation Plan, Model Options &amp; Code">${task.liveActivity === 'awaiting_approval' ? '⏳ READY · Awaiting Proceed' : '📐 READY'}</span>` : ''}
+              ${isInProgress && task.liveActivity === 'coding' ? `<span class="badge bg-blue-500/25 text-blue-200 border border-blue-400/60 rounded px-1.5 py-0.5 animate-pulse" title="Agent is actively coding this ticket right now (FEAT-140)">⚡ Coding Live...</span>` : ''}
+              ${isInProgress && !isCollapsed ? `<span onclick="openTaskInspector('${safeIdAttr}', event)" class="badge bg-amber-500/20 text-amber-300 border border-amber-500/40 rounded px-1.5 py-0.5 cursor-pointer" title="Click to inspect Action Items">⏳ ${pendingActions.length} Action${pendingActions.length === 1 ? '' : 's'}</span>` : ''}
             </div>
             <div class="opacity-80 group-hover:opacity-100 flex items-center gap-0.5">
-              <button onclick="moveTaskManual('${safeIdAttr}', 'up', event)" class="text-xs text-slate-400 hover:text-white px-1 py-0.5 rounded hover:bg-slate-700/60" title="Move ticket up">↑</button>
-              <button onclick="moveTaskManual('${safeIdAttr}', 'down', event)" class="text-xs text-slate-400 hover:text-white px-1 py-0.5 rounded hover:bg-slate-700/60" title="Move ticket down">↓</button>
-              <button onclick="openTaskInspector('${safeIdAttr}', event)" class="text-xs hover:text-amber-300 p-0.5" title="Inspect &amp; Assign Action Items">🎯</button>
-              ${!isDone
-                ? `<button onclick="triggerAttachFile('${safeIdAttr}')" class="text-xs hover:text-indigo-400 p-0.5" title="Attach UX/UI .zip or context file">📎</button>
-                   <button onclick="updateTaskStatus('${safeIdAttr}', 'done')" class="text-xs hover:text-emerald-400 p-0.5" title="Mark Done">✅</button>`
-                : `<button onclick="updateTaskStatus('${safeIdAttr}', 'todo')" class="text-xs hover:text-amber-400 p-0.5" title="Move to To-Do">↩️</button>`}
-              ${!isInProgress && !isDone
-                ? `<button onclick="updateTaskStatus('${safeIdAttr}', 'in_progress')" class="text-xs hover:text-blue-400 p-0.5" title="Mark In Progress">⚡</button>`
-                : ''}
+              ${isPlanningLocked
+                ? `<span class="text-[11px] text-slate-400 font-medium px-1.5 py-0.5 rounded bg-slate-800/80 border border-slate-700/60" title="Locked while planning in READY (BUG-114)">🔒 Locked</span>`
+                : `<button onclick="moveTaskManual('${safeIdAttr}', 'up', event)" class="text-xs text-slate-400 hover:text-white px-1 py-0.5 rounded hover:bg-slate-700/60" title="Move ticket up">↑</button>
+                   <button onclick="moveTaskManual('${safeIdAttr}', 'down', event)" class="text-xs text-slate-400 hover:text-white px-1 py-0.5 rounded hover:bg-slate-700/60" title="Move ticket down">↓</button>
+                   <button onclick="openTaskInspector('${safeIdAttr}', event)" class="text-xs hover:text-amber-300 p-0.5" title="Examine Plan, Details &amp; Action Items">🎯</button>
+                   ${!isDone
+                     ? `<button onclick="triggerAttachFile('${safeIdAttr}')" class="text-xs hover:text-indigo-400 p-0.5" title="Attach UX/UI .zip or context file">📎</button>
+                        ${!isReady && !isInProgress ? `<button onclick="openModelSelectorModal('${safeIdAttr}', 'plan', event)" class="text-xs hover:text-purple-400 p-0.5" title="Plan [${safeIdAttr}] &amp; move to READY">📐</button>` : ''}
+                        <button onclick="updateTaskStatus('${safeIdAttr}', 'done')" class="text-xs hover:text-emerald-400 p-0.5" title="Mark Done">✅</button>`
+                     : `<button onclick="updateTaskStatus('${safeIdAttr}', 'todo')" class="text-xs hover:text-amber-400 p-0.5" title="Move to To-Do">↩️</button>`}
+                   ${!isInProgress && !isDone
+                     ? `<button onclick="openModelSelectorModal('${safeIdAttr}', 'code', event)" class="text-xs hover:text-blue-400 p-0.5" title="Code [${safeIdAttr}] &amp; move to IN PROGRESS">⚡</button>`
+                     : ''}`}
             </div>
           </div>
-          <h3 class="text-xs font-semibold text-[var(--foreground,#f8fafc)] leading-snug mb-1.5 ${isDone ? 'line-through opacity-70' : ''}">
+          <h3 class="text-xs font-semibold text-[var(--foreground,#f8fafc)] leading-snug ${isCollapsed ? 'truncate' : 'mb-1.5'} ${isDone ? 'line-through opacity-70' : ''}">
             ${safeTitleHtml}
           </h3>
+          ${isCollapsed ? '' : `
           ${safeDescHtml ? `<p class="text-xs text-[var(--muted-foreground,#94a3b8)] line-clamp-2 mb-2 leading-relaxed">${safeDescHtml}</p>` : ''}
           ${actionItemsPreviewHtml}
+          ${!isDone && !isPlanningLocked
+            ? (() => {
+                const adv = computeTicketCreditAdviceServer(task);
+                return `<div onclick="openCreditAdvisor('${safeIdAttr}', event)" class="mb-2 px-2 py-1 rounded-lg border text-[11px] font-medium flex items-center justify-between gap-1.5 cursor-pointer transition ${adv.pillClass}" title="Click for verbose Save Credits &amp; AGY Model ROI guide (Google, External, Orchestrators)"><span class="truncate">${escapeHtmlServer(adv.shortBadge)}</span><span class="shrink-0 opacity-80">ROI ↗</span></div>`;
+              })()
+            : ''}
           ${task.components && task.components.length > 0
             ? `<div class="flex flex-wrap gap-1 mb-2">${task.components.map(c => `<span class="text-xs font-mono bg-slate-800/80 text-slate-300 px-1.5 py-0.5 rounded">${escapeHtmlServer(String(c).split('/').pop())}</span>`).join('')}</div>`
             : ''}
@@ -986,34 +2188,76 @@ function renderCardServer(task) {
             : ''}
           <div class="pt-2 border-t border-[var(--border,#334155)]/50 flex items-center justify-between gap-2">
             ${!isDone
-              ? `<div class="flex items-center gap-1.5 flex-wrap">
+              ? isPlanningLocked
+                ? `<div class="flex items-center gap-1.5 flex-wrap">
+                     <button type="button" disabled class="bg-slate-800/70 text-slate-400 border border-slate-700/60 text-xs font-semibold px-2.5 py-1 rounded-md opacity-75 cursor-not-allowed flex items-center gap-1" title="Locked &amp; greyed out in READY while Implementation Plan is drafted (BUG-114)"><span>🔒</span> Planning Locked</button>
+                     <button onclick="unlockPlanningTicket('${safeIdAttr}', event)" class="bg-slate-800/80 hover:bg-slate-700 text-slate-300 border border-slate-600/60 text-xs font-medium px-2 py-1 rounded-md transition cursor-pointer" title="Unlock and return [${safeIdAttr}] to TO DO without executing a turn">🔓 Unlock</button>
+                   </div>`
+                : `<div class="flex items-center gap-1.5 flex-wrap">
                    ${isInProgress
-                     ? `<button onclick="openTaskInspector('${safeIdAttr}', event)" class="bg-amber-500/20 hover:bg-amber-500/35 text-amber-200 border border-amber-500/40 text-xs font-semibold px-2.5 py-1 rounded-md transition flex items-center gap-1 cursor-pointer" title="View Action Items being waited on &amp; do or assign to Antigravity"><span>⏳</span> Action Items (${pendingActions.length})</button>`
-                     : ''}
-                   <button onclick="kickoffTask('${safeIdAttr}')" class="bg-blue-600/20 hover:bg-blue-600/40 text-blue-300 border border-blue-500/40 text-xs font-semibold px-2.5 py-1 rounded-md transition flex items-center gap-1 cursor-pointer" title="Execute /backlog-start ${safeIdAttr}"><span>🤖</span> Kickoff Prompt</button>
-                   <button onclick="planTask('${safeIdAttr}')" class="bg-purple-600/20 hover:bg-purple-600/40 text-purple-300 border border-purple-500/40 text-xs font-semibold px-2 py-1 rounded-md transition flex items-center gap-1 cursor-pointer" title="Focus implementation_plan.md &amp; task.md on ${safeIdAttr} (/backlog-plan ${safeIdAttr})"><span>📐</span> Plan</button>
+                     ? `<button onclick="openTaskInspector('${safeIdAttr}', event)" class="bg-amber-500/20 hover:bg-amber-500/35 text-amber-200 border border-amber-500/40 text-xs font-semibold px-2.5 py-1 rounded-md transition flex items-center gap-1 cursor-pointer" title="View Action Items being waited on &amp; do or assign to Antigravity"><span>⏳</span> Action Items (${pendingActions.length})</button>
+                        <button onclick="updateTaskStatus('${safeIdAttr}', 'todo')" class="bg-slate-800/90 hover:bg-slate-700 text-slate-300 border border-slate-600/50 text-xs font-medium px-2 py-1 rounded-md transition flex items-center gap-1 cursor-pointer" title="Move [${safeIdAttr}] back to TO DO to re-plan (0 turns run)"><span>↩️</span> To-Do</button>`
+                     : isReady
+                       ? `<button onclick="openTaskInspector('${safeIdAttr}', event)" class="bg-indigo-600/25 hover:bg-indigo-600/45 text-indigo-200 border border-indigo-500/40 text-xs font-semibold px-2.5 py-1 rounded-md transition flex items-center gap-1 cursor-pointer" title="Examine full Implementation Plan, Model Options &amp; Code [${safeIdAttr}]"><span>🔎</span> Examine</button>
+                          <button onclick="openModelSelectorModal('${safeIdAttr}', 'code', event)" class="bg-emerald-600/25 hover:bg-emerald-600/45 text-emerald-200 border border-emerald-500/40 text-xs font-semibold px-2.5 py-1 rounded-md transition flex items-center gap-1 cursor-pointer" title="Select best AGY Coding Model, move [${safeIdAttr}] to IN PROGRESS &amp; execute plan"><span>💻</span> Code</button>
+                          <button onclick="openModelSelectorModal('${safeIdAttr}', 'plan', event)" class="bg-purple-600/15 hover:bg-purple-600/35 text-purple-300 border border-purple-500/30 text-xs font-semibold px-2 py-1 rounded-md transition flex items-center gap-1 cursor-pointer" title="Re-plan [${safeIdAttr}] with optimal AGY Planning Model"><span>📐</span> Re-Plan</button>`
+                       : `<button onclick="openModelSelectorModal('${safeIdAttr}', 'plan', event)" class="bg-purple-600/25 hover:bg-purple-600/45 text-purple-200 border border-purple-500/40 text-xs font-semibold px-2.5 py-1 rounded-md transition flex items-center gap-1 cursor-pointer" title="Select best AGY Planning Model, move [${safeIdAttr}] to READY &amp; run /backlog-plan"><span>📐</span> Plan</button>`}
                    <button onclick="triggerAttachFile('${safeIdAttr}')" class="bg-slate-800/90 hover:bg-slate-700 text-slate-300 border border-slate-600/50 text-xs px-2 py-1 rounded-md transition cursor-pointer" title="Attach UX/UI .zip or spec file">📎</button>
                  </div>`
               : `<span class="text-xs text-emerald-400 font-medium">✓ Completed</span>`}
-            <button onclick="copyCliCommand('npm run backlog status ${safeIdAttr} in_progress')" class="text-xs text-[var(--muted-foreground,#94a3b8)] hover:text-white font-mono cursor-pointer">CLI copy</button>
+            ${isPlanningLocked ? `<span class="text-xs text-slate-500 font-mono cursor-not-allowed">Locked</span>` : `<button onclick="copyCliCommand('npm run backlog status ${safeIdAttr} in_progress')" class="text-xs text-[var(--muted-foreground,#94a3b8)] hover:text-white font-mono cursor-pointer">CLI copy</button>`}
           </div>
+          `}
         </div>`;
 }
 
 // Generate the interactive HTML artifact for Antigravity's Review pane
 function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
   const displayProject = getDisplayProjectName(data, rootDir);
-  const payload = { ...data, repoRoot: rootDir };
+  const branchCtx = detectGitWorktreeContext(rootDir);
+  const planData = loadActiveImplementationPlanData(rootDir, data);
+  const enrichedTasks = (data.tasks || []).map(t => {
+    const idKey = String(t.id || '').toUpperCase();
+    const isActivePlan = Array.isArray(data.activePlanTaskIds) &&
+      data.activePlanTaskIds.some(aid => String(aid).toUpperCase() === idKey);
+    const extractedPlanSection = planData.perTicketSections[idKey] || (isActivePlan ? planData.fullMd : '');
+    return extractedPlanSection ? { ...t, extractedPlanSection } : t;
+  });
+  const payload = {
+    ...data,
+    tasks: enrichedTasks,
+    repoRoot: rootDir,
+    gitContext: branchCtx,
+    implementationPlanMd: planData.fullMd || '',
+    implementationPlanPath: planData.sourcePath || ''
+  };
   const jsonString = JSON.stringify(payload).replace(/</g, '\\u003c');
   const savedSorts = (data.meta && data.meta.columnSorts) || {};
 
-  const initialTodo = sortColumnTasksServer((data.tasks || []).filter(t => t.status === 'todo'), savedSorts.todo || 'custom');
-  const initialInProg = sortColumnTasksServer((data.tasks || []).filter(t => t.status === 'in_progress' || t.status === 'testing'), savedSorts.in_progress || 'custom');
-  const initialDone = sortColumnTasksServer((data.tasks || []).filter(t => t.status === 'done'), savedSorts.done || 'custom');
+  const branchTasks = enrichedTasks.filter(t => isTaskVisibleInBranch(t, branchCtx));
+  const allTodo = sortColumnTasksServer(branchTasks.filter(t => t.status === 'todo'), savedSorts.todo || 'custom');
+  const allReady = sortColumnTasksServer(branchTasks.filter(t => t.status === 'ready'), savedSorts.ready || 'custom');
+  const allInProg = sortColumnTasksServer(branchTasks.filter(t => t.status === 'in_progress' || t.status === 'testing'), savedSorts.in_progress || 'custom');
+  const initialDone = sortColumnTasksServer(branchTasks.filter(t => t.status === 'done'), savedSorts.done || 'custom');
 
-  const todoHtml = initialTodo.map(renderCardServer).join('') || '<div class="text-xs text-slate-500 p-4 text-center">No to-do tasks</div>';
-  const inProgHtml = initialInProg.map(renderCardServer).join('') || '<div class="text-xs text-slate-500 p-4 text-center">No active tasks in progress</div>';
-  const doneHtml = initialDone.map(renderCardServer).join('') || '<div class="text-xs text-slate-500 p-4 text-center">No completed tasks</div>';
+  const renderServerColWithChildren = (colTasks) => {
+    const topLevel = colTasks.filter(t => !(t.parentId && colTasks.some(p => String(p.id).toUpperCase() === String(t.parentId).toUpperCase())));
+    return topLevel.map(t => {
+      const kids = colTasks.filter(c => String(c.parentId || '').toUpperCase() === String(t.id || '').toUpperCase());
+      if (kids.length === 0) return renderCardServer(t, branchTasks);
+      const kidsHtml = kids.map(k => renderCardServer(k, branchTasks)).join('');
+      return `<div class="space-y-2">${renderCardServer(t, branchTasks)}<div class="ml-3 pl-2.5 border-l-2 border-blue-500/45 space-y-2">${kidsHtml}</div></div>`;
+    }).join('');
+  };
+
+  const initialTodo = allTodo;
+  const initialReady = allReady;
+  const initialInProg = allInProg;
+
+  const todoHtml = renderServerColWithChildren(allTodo) || '<div class="text-xs text-slate-500 p-4 text-center">No unplanned to-do tasks in this branch — drag a ticket here</div>';
+  const readyHtml = renderServerColWithChildren(allReady) || '<div class="text-xs text-slate-500 p-4 text-center">No planned tasks ready in this branch — click 📐 Plan or drag here</div>';
+  const inProgHtml = renderServerColWithChildren(allInProg) || '<div class="text-xs text-slate-500 p-4 text-center">No active tasks in progress in this branch — drag a ticket here</div>';
+  const doneHtml = initialDone.map(t => renderCardServer(t, branchTasks)).join('') || '<div class="text-xs text-slate-500 p-4 text-center">No completed tasks in this branch — drag a ticket here</div>';
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -1053,6 +2297,7 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
         <span class="text-xl">📅</span>
         <h1 class="text-xl font-bold tracking-tight text-[var(--foreground,#f8fafc)]">${displayProject} Local Backlog</h1>
         <span class="bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 text-xs px-2 py-0.5 rounded-full font-medium">0 Tokens • Frugal Mode</span>
+        <span id="branchScopeBadge" class="bg-cyan-500/15 text-cyan-300 border border-cyan-500/35 text-xs px-2 py-0.5 rounded-full font-mono" title="${escapeHtmlServer(branchCtx.worktrees && branchCtx.worktrees.length > 1 ? 'Worktree Roster: ' + branchCtx.worktrees.map(w => (w.isMain ? 'Main' : 'Worktree') + ' [' + w.branch + '] ' + w.path).join(' | ') : 'Only tickets created or run in this Git branch/worktree are displayed by default (FEAT-137)')}">🌿 ${escapeHtmlServer(branchCtx.branch || 'main')}${branchCtx.isLinkedWorktree ? ' · Worktree Isolated' : ''}${branchCtx.worktrees && branchCtx.worktrees.length > 1 ? ` · 1 Main + ${branchCtx.worktrees.length - 1} Worktree${branchCtx.worktrees.length - 1 === 1 ? '' : 's'}` : ''}</span>
         <span id="bridgeStatusBadge" class="bg-slate-700/60 text-slate-300 border border-slate-600/40 text-xs px-2 py-0.5 rounded-full font-mono">Bridge: Ready</span>
       </div>
       <p class="text-xs text-[var(--muted-foreground,#94a3b8)] mt-1">
@@ -1060,14 +2305,17 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
       </p>
     </div>
     
-    <div class="flex items-center gap-2">
-      <button onclick="planTask('')" class="bg-purple-600/25 hover:bg-purple-600/40 text-purple-200 border border-purple-500/40 text-xs font-semibold px-3 py-1.5 rounded-lg shadow transition flex items-center gap-1.5" title="Sync 3 Planning Mode Artifacts (task.md, implementation_plan.md, walkthrough.md)">
+    <div class="flex items-center gap-2 flex-wrap">
+      <button onclick="openCreditAdvisor('')" class="bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-300 border border-emerald-500/40 text-xs font-semibold px-3 py-1.5 rounded-lg shadow transition flex items-center gap-1.5 cursor-pointer" title="Open Verbose Save Credits &amp; AGY Model ROI Advisor (Google Gemini, External Claude/GPT-OSS, Google Orchestrators)">
+        <span>💰</span> Save Credits &amp; Models
+      </button>
+      <button onclick="planTask('')" class="bg-purple-600/25 hover:bg-purple-600/40 text-purple-200 border border-purple-500/40 text-xs font-semibold px-3 py-1.5 rounded-lg shadow transition flex items-center gap-1.5 cursor-pointer" title="Sync 3 Planning Mode Artifacts (task.md, implementation_plan.md, walkthrough.md)">
         <span>📐</span> Planning Mode
       </button>
-      <button onclick="toggleQuickAdd()" class="bg-[var(--primary,#3b82f6)] hover:opacity-90 text-[var(--primary-foreground,#ffffff)] text-xs font-semibold px-3 py-1.5 rounded-lg shadow transition flex items-center gap-1.5">
+      <button onclick="toggleQuickAdd()" class="bg-[var(--primary,#3b82f6)] hover:opacity-90 text-[var(--primary-foreground,#ffffff)] text-xs font-semibold px-3 py-1.5 rounded-lg shadow transition flex items-center gap-1.5 cursor-pointer">
         <span>➕</span> Quick Capture Task
       </button>
-      <button onclick="refreshData()" class="bg-[var(--card,#1e293b)] hover:bg-[var(--border,#334155)] text-[var(--foreground,#f8fafc)] border border-[var(--border,#334155)] text-xs px-2.5 py-1.5 rounded-lg transition" title="Refresh Board">
+      <button onclick="refreshData()" class="bg-[var(--card,#1e293b)] hover:bg-[var(--border,#334155)] text-[var(--foreground,#f8fafc)] border border-[var(--border,#334155)] text-xs px-2.5 py-1.5 rounded-lg transition cursor-pointer" title="Refresh Board">
         🔄
       </button>
     </div>
@@ -1126,7 +2374,7 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
       </div>
       <div>
         <label class="block text-xs font-medium text-[var(--muted-foreground,#94a3b8)] mb-1">Type</label>
-        <select id="newType" class="w-full bg-[var(--background,#0f172a)] border border-[var(--border,#334155)] rounded-lg px-2.5 py-1.5 text-xs text-[var(--foreground,#f8fafc)] focus:outline-none focus:border-blue-500">
+        <select id="newType" onchange="updateQuickAddRoiPreview()" class="w-full bg-[var(--background,#0f172a)] border border-[var(--border,#334155)] rounded-lg px-2.5 py-1.5 text-xs text-[var(--foreground,#f8fafc)] focus:outline-none focus:border-blue-500">
           <option value="feature">Feature</option>
           <option value="ux">UX Improvement</option>
           <option value="bug">Bug Fix</option>
@@ -1136,7 +2384,7 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
       </div>
       <div>
         <label class="block text-xs font-medium text-[var(--muted-foreground,#94a3b8)] mb-1">Priority</label>
-        <select id="newPriority" class="w-full bg-[var(--background,#0f172a)] border border-[var(--border,#334155)] rounded-lg px-2.5 py-1.5 text-xs text-[var(--foreground,#f8fafc)] focus:outline-none focus:border-blue-500">
+        <select id="newPriority" onchange="updateQuickAddRoiPreview()" class="w-full bg-[var(--background,#0f172a)] border border-[var(--border,#334155)] rounded-lg px-2.5 py-1.5 text-xs text-[var(--foreground,#f8fafc)] focus:outline-none focus:border-blue-500">
           <option value="high">High</option>
           <option value="medium" selected>Medium</option>
           <option value="low">Low</option>
@@ -1145,11 +2393,14 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
     </div>
     <div class="mb-3">
       <label class="block text-xs font-medium text-[var(--muted-foreground,#94a3b8)] mb-1">Title</label>
-      <input id="newTitle" type="text" placeholder="Short, actionable feature or bug title" class="w-full bg-[var(--background,#0f172a)] border border-[var(--border,#334155)] rounded-lg px-2.5 py-1.5 text-xs text-[var(--foreground,#f8fafc)] focus:outline-none focus:border-blue-500">
+      <input id="newTitle" oninput="updateQuickAddRoiPreview()" type="text" placeholder="Short, actionable feature or bug title" class="w-full bg-[var(--background,#0f172a)] border border-[var(--border,#334155)] rounded-lg px-2.5 py-1.5 text-xs text-[var(--foreground,#f8fafc)] focus:outline-none focus:border-blue-500">
     </div>
     <div class="mb-3">
       <label class="block text-xs font-medium text-[var(--muted-foreground,#94a3b8)] mb-1">Description &amp; Acceptance Criteria</label>
-      <textarea id="newDesc" rows="2" placeholder="Brief technical summary and key acceptance criteria..." class="w-full bg-[var(--background,#0f172a)] border border-[var(--border,#334155)] rounded-lg px-2.5 py-1.5 text-xs text-[var(--foreground,#f8fafc)] focus:outline-none focus:border-blue-500"></textarea>
+      <textarea id="newDesc" oninput="updateQuickAddRoiPreview()" rows="2" placeholder="Brief technical summary and key acceptance criteria..." class="w-full bg-[var(--background,#0f172a)] border border-[var(--border,#334155)] rounded-lg px-2.5 py-1.5 text-xs text-[var(--foreground,#f8fafc)] focus:outline-none focus:border-blue-500"></textarea>
+    </div>
+    <div id="quickAddRoiPreview" class="mb-3 bg-emerald-950/40 border border-emerald-500/30 rounded-lg p-2.5 text-xs text-emerald-200 leading-relaxed">
+      💡 <strong>Backlog-First Credit Saver (0 AI Credits):</strong> Capturing this ticket offline before prompting saves ~15k–30k exploratory discovery tokens. Fill in priority &amp; title to see your optimal AGY Model &amp; Planning Credit ROI!
     </div>
     <div class="mb-3">
       <label class="block text-xs font-medium text-[var(--muted-foreground,#94a3b8)] mb-1">Context Attachments (UX/UI <code>.zip</code> bundle, Stitch/Figma export, Mockups, Specs)</label>
@@ -1176,9 +2427,11 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
     <div class="flex flex-wrap items-center gap-1.5">
       <button onclick="setFilter('all', this)" class="filter-btn active bg-[var(--card,#1e293b)] text-xs px-2.5 py-1 rounded-md border border-blue-500 text-white font-bold">All</button>
       <button onclick="setFilter('todo', this)" class="filter-btn bg-[var(--card,#1e293b)] text-xs px-2.5 py-1 rounded-md border border-[var(--border,#334155)] hover:border-blue-500 text-[var(--muted-foreground,#94a3b8)]">To-Do</button>
+      <button onclick="setFilter('ready', this)" class="filter-btn bg-[var(--card,#1e293b)] text-xs px-2.5 py-1 rounded-md border border-[var(--border,#334155)] hover:border-purple-500 text-purple-300">📐 Ready</button>
       <button onclick="setFilter('in_progress', this)" class="filter-btn bg-[var(--card,#1e293b)] text-xs px-2.5 py-1 rounded-md border border-[var(--border,#334155)] hover:border-blue-500 text-[var(--muted-foreground,#94a3b8)]">In Progress</button>
       <button onclick="setFilter('high', this)" class="filter-btn bg-[var(--card,#1e293b)] text-xs px-2.5 py-1 rounded-md border border-[var(--border,#334155)] hover:border-blue-500 text-rose-400">🔥 High Priority</button>
       <button onclick="setFilter('done', this)" class="filter-btn bg-[var(--card,#1e293b)] text-xs px-2.5 py-1 rounded-md border border-[var(--border,#334155)] hover:border-blue-500 text-emerald-400">Done</button>
+      <button id="branchFilterToggle" onclick="toggleBranchFilter()" class="bg-cyan-500/20 text-cyan-200 border border-cyan-500/40 text-xs px-2.5 py-1 rounded-md font-semibold cursor-pointer" title="Toggle between current branch/worktree tickets only vs all branches (FEAT-137)">🌿 Branch Only</button>
       <span class="text-slate-600 px-1">|</span>
       <div class="flex items-center gap-1 bg-[var(--card,#1e293b)] border border-[var(--border,#334155)] rounded-md px-2 py-0.5">
         <span class="text-[11px] text-slate-400 font-medium">⇅ Sort All:</span>
@@ -1195,25 +2448,38 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
   <!-- Toast Notification -->
   <div id="toast" class="fixed bottom-4 right-4 bg-blue-600 text-white text-xs px-3 py-2 rounded-lg shadow-xl hidden transition-all duration-300 z-50"></div>
 
-  <!-- Ticket Action Items & Blocker Inspector Modal -->
+  <!-- Ticket Action Items, Readiness & Execution Inspector Modal (FEAT-144 / FEAT-145 AGY Correlated) -->
   <div id="taskInspectorModal" class="hidden fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-40 flex items-center justify-center p-4" onclick="if(event.target===this) closeTaskInspector()">
-    <div class="bg-[var(--card,#1e293b)] border border-blue-500/40 rounded-2xl shadow-2xl w-full max-w-2xl max-h-[88vh] flex flex-col overflow-hidden">
+    <div class="bg-[var(--card,#1e293b)] border border-[var(--card-border,var(--border,#334155))] rounded-2xl shadow-2xl w-full max-w-2xl max-h-[88vh] flex flex-col overflow-hidden text-[var(--foreground,#f8fafc)]">
       <!-- Modal Header -->
-      <div class="p-4 border-b border-[var(--border,#334155)] flex items-start justify-between gap-3 bg-slate-900/60">
-        <div>
+      <div class="p-4 border-b border-[var(--border,#334155)] flex items-start justify-between gap-3 bg-[var(--background,#0f172a)]/75">
+        <div class="flex-1">
           <div class="flex items-center gap-2 flex-wrap mb-1">
-            <span id="inspectorTaskId" class="font-mono text-sm font-bold text-blue-400"></span>
+            <span id="inspectorTaskId" class="font-mono text-sm font-bold text-[var(--primary,#60a5fa)]"></span>
             <span id="inspectorStatusBadge" class="badge rounded px-2 py-0.5 text-xs"></span>
             <span id="inspectorPriorityBadge" class="badge border rounded px-2 py-0.5 text-xs"></span>
+            <span id="inspectorEffortBadge" class="badge border rounded px-2 py-0.5 text-xs"></span>
+            <span id="inspectorBranchBadge" class="hidden text-[11px] font-mono bg-cyan-500/15 text-cyan-300 border border-cyan-500/35 px-2 py-0.5 rounded"></span>
           </div>
-          <h2 id="inspectorTaskTitle" class="text-sm font-bold text-white leading-snug"></h2>
-          <p id="inspectorTaskDesc" class="text-xs text-slate-400 mt-1 leading-relaxed"></p>
+          <h2 id="inspectorTaskTitle" class="text-sm font-bold text-[var(--foreground,#f8fafc)] leading-snug"></h2>
+          <p id="inspectorTaskDesc" class="text-xs text-[var(--muted-foreground,#94a3b8)] mt-1 leading-relaxed"></p>
         </div>
-        <button onclick="closeTaskInspector()" class="text-slate-400 hover:text-white text-sm px-2 py-1 rounded-lg hover:bg-slate-800">✕</button>
+        <div class="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+          <button id="inspectorHeaderPlanBtn" onclick="openPlanFromInspector(event)" class="hidden bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold px-3 py-1.5 rounded-lg shadow transition flex items-center gap-1 cursor-pointer" title="Select AGY Planning Model, generate implementation_plan.md &amp; move to READY (FEAT-145)">
+            <span>📐</span> PLAN NOW
+          </button>
+          <button id="inspectorHeaderCodeBtn" onclick="openCodeFromInspector(event)" class="hidden bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold px-3 py-1.5 rounded-lg shadow transition flex items-center gap-1 cursor-pointer" title="Select Stage B AGY Coding Model, move to IN PROGRESS &amp; execute (FEAT-145)">
+            <span>💻</span> CODE NOW
+          </button>
+          <button onclick="closeTaskInspector()" class="text-[var(--muted-foreground,#94a3b8)] hover:text-[var(--foreground,#f8fafc)] text-sm px-2 py-1 rounded-lg hover:bg-[var(--border,#334155)]/60 cursor-pointer">✕</button>
+        </div>
       </div>
 
       <!-- Modal Body -->
       <div class="p-4 overflow-y-auto flex-1 space-y-4">
+        <!-- Universal Readiness, Execution Effort & Direct Model/PLAN/CODE Examination View (FEAT-138 / FEAT-145) -->
+        <div id="inspectorPlanExamination" class="hidden space-y-3"></div>
+
         <!-- Waiting On Summary -->
         <div class="bg-amber-500/10 border border-amber-500/30 rounded-xl p-3">
           <label class="block text-xs font-bold text-amber-300 mb-1 flex items-center justify-between">
@@ -1221,7 +2487,7 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
             <span class="text-[11px] font-normal text-amber-200/80">Auto-synced to docs/backlog.json</span>
           </label>
           <div class="flex gap-2">
-            <input id="inspectorWaitingOnInput" type="text" placeholder="e.g. Apple Developer Portal Services ID registration or live E2E test..." class="flex-1 bg-slate-900/90 border border-amber-500/40 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-amber-400" onchange="saveInspectorWaitingOn()">
+            <input id="inspectorWaitingOnInput" type="text" placeholder="e.g. Apple Developer Portal Services ID registration or live E2E test..." class="flex-1 bg-[var(--background,#0f172a)] border border-amber-500/40 rounded-lg px-2.5 py-1.5 text-xs text-[var(--foreground,#f8fafc)] focus:outline-none focus:border-amber-400" onchange="saveInspectorWaitingOn()">
             <button onclick="saveInspectorWaitingOn()" class="bg-amber-500/20 hover:bg-amber-500/35 text-amber-200 border border-amber-500/40 text-xs font-semibold px-3 py-1.5 rounded-lg transition whitespace-nowrap cursor-pointer">
               💾 Save
             </button>
@@ -1232,8 +2498,8 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
         <div>
           <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
             <div class="flex items-center gap-2">
-              <h3 class="text-xs font-bold uppercase tracking-wider text-slate-200">🎯 Action Items Being Waited On</h3>
-              <span id="inspectorActionCounts" class="text-xs font-mono bg-slate-800 text-slate-300 px-2 py-0.5 rounded"></span>
+              <h3 class="text-xs font-bold uppercase tracking-wider text-[var(--foreground,#e2e8f0)]">🎯 Action Items Being Waited On</h3>
+              <span id="inspectorActionCounts" class="text-xs font-mono bg-[var(--background,#0f172a)] text-[var(--muted-foreground,#94a3b8)] border border-[var(--border,#334155)] px-2 py-0.5 rounded"></span>
             </div>
             <div class="flex items-center gap-1">
               <button onclick="setInspectorOwnerFilter('all')" id="inspFilterAll" class="text-xs px-2 py-0.5 rounded border border-blue-500 bg-blue-500/20 text-white font-semibold cursor-pointer">All</button>
@@ -1247,15 +2513,15 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
         </div>
 
         <!-- Add New Action Item -->
-        <div class="bg-slate-900/70 border border-slate-700/80 rounded-xl p-3">
-          <label class="block text-xs font-semibold text-slate-300 mb-1.5">➕ Add Action Item to Wait List</label>
+        <div class="bg-[var(--background,#0f172a)]/80 border border-[var(--border,#334155)] rounded-xl p-3">
+          <label class="block text-xs font-semibold text-[var(--muted-foreground,#cbd5e1)] mb-1.5">➕ Add Action Item to Wait List</label>
           <div class="flex flex-col sm:flex-row gap-2">
-            <input id="newActionItemInput" type="text" onkeydown="if(event.key==='Enter') addInspectorActionItem()" placeholder="Describe action item (e.g. Add META_APP_SECRET to server/.env or run Playwright E2E)..." class="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-blue-500">
-            <select id="newActionItemOwner" class="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-blue-500">
+            <input id="newActionItemInput" type="text" onkeydown="if(event.key==='Enter') addInspectorActionItem()" placeholder="Describe action item (e.g. Add META_APP_SECRET to server/.env or run Playwright E2E)..." class="flex-1 bg-[var(--card,#1e293b)] border border-[var(--border,#334155)] rounded-lg px-2.5 py-1.5 text-xs text-[var(--foreground,#f8fafc)] focus:outline-none focus:border-[var(--primary,#3b82f6)]">
+            <select id="newActionItemOwner" class="bg-[var(--card,#1e293b)] border border-[var(--border,#334155)] rounded-lg px-2.5 py-1.5 text-xs text-[var(--foreground,#f8fafc)] focus:outline-none focus:border-[var(--primary,#3b82f6)]">
               <option value="user">👤 Waiting on Me (User)</option>
               <option value="antigravity">🤖 Assign to Antigravity</option>
             </select>
-            <button onclick="addInspectorActionItem()" class="bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold px-3 py-1.5 rounded-lg transition whitespace-nowrap cursor-pointer">
+            <button onclick="addInspectorActionItem()" class="bg-[var(--primary,#3b82f6)] hover:opacity-90 text-[var(--primary-foreground,#ffffff)] text-xs font-semibold px-3 py-1.5 rounded-lg transition whitespace-nowrap cursor-pointer">
               ➕ Add
             </button>
           </div>
@@ -1263,20 +2529,29 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
       </div>
 
       <!-- Modal Footer -->
-      <div class="p-3.5 border-t border-[var(--border,#334155)] bg-slate-900/80 flex flex-wrap items-center justify-between gap-2">
+      <div class="p-3.5 border-t border-[var(--border,#334155)] bg-[var(--background,#0f172a)]/85 flex flex-wrap items-center justify-between gap-2">
         <div class="flex items-center gap-2 flex-wrap">
-          <button onclick="assignAllPendingToAntigravity()" class="bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold px-3 py-1.5 rounded-lg shadow transition flex items-center gap-1.5 cursor-pointer" title="Assign all pending action items to Antigravity and copy the execution prompt">
+          <button onclick="assignAllPendingToAntigravity()" class="bg-[var(--primary,#3b82f6)] hover:opacity-90 text-[var(--primary-foreground,#ffffff)] text-xs font-semibold px-3 py-1.5 rounded-lg shadow transition flex items-center gap-1.5 cursor-pointer" title="Assign all pending action items to Antigravity and copy the execution prompt">
             <span>🤖</span> Assign All Pending to Antigravity (Copy Prompt)
           </button>
           <button onclick="notifyUserActionsCompleted()" class="bg-amber-500/20 hover:bg-amber-500/35 text-amber-200 border border-amber-500/40 text-xs font-semibold px-3 py-1.5 rounded-lg transition flex items-center gap-1.5 cursor-pointer" title="Mark your user action items done and copy prompt for Antigravity to verify &amp; finish">
             <span>✅</span> I Completed My Actions → Resume in Chat
           </button>
         </div>
-        <div class="flex items-center gap-2">
+        <div class="flex items-center gap-2 flex-wrap">
+          <button id="inspectorFooterPlanBtn" onclick="openPlanFromInspector(event)" class="hidden bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold px-3 py-1.5 rounded-lg shadow transition flex items-center gap-1 cursor-pointer" title="Choose AGY Planning Model &amp; plan this ticket now (FEAT-145)">
+            <span>📐</span> PLAN NOW
+          </button>
+          <button id="inspectorFooterCodeBtn" onclick="openCodeFromInspector(event)" class="hidden bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold px-3 py-1.5 rounded-lg shadow transition flex items-center gap-1 cursor-pointer" title="Choose Stage B AGY Coding Model &amp; code this ticket now (FEAT-145)">
+            <span>💻</span> CODE NOW
+          </button>
+          <button onclick="completeWithResidualFromInspector()" class="bg-purple-600/25 hover:bg-purple-600/40 text-purple-200 border border-purple-500/40 text-xs font-semibold px-2.5 py-1.5 rounded-lg transition cursor-pointer" title="Keep parent collapsed in IN PROGRESS &amp; spawn residual child tickets (a, b, c) (FEAT-139)">
+            🧩 Done + Residual (a, b, c)
+          </button>
           <button onclick="markInspectedTaskDone()" class="bg-emerald-600/25 hover:bg-emerald-600/40 text-emerald-300 border border-emerald-500/40 text-xs font-semibold px-2.5 py-1.5 rounded-lg transition cursor-pointer">
             ✅ Mark Ticket Done
           </button>
-          <button onclick="closeTaskInspector()" class="bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs px-3 py-1.5 rounded-lg transition cursor-pointer">
+          <button onclick="closeTaskInspector()" class="bg-[var(--card,#1e293b)] hover:bg-[var(--border,#334155)] text-[var(--muted-foreground,#cbd5e1)] border border-[var(--border,#334155)] text-xs px-3 py-1.5 rounded-lg transition cursor-pointer">
             Close
           </button>
         </div>
@@ -1284,22 +2559,119 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
     </div>
   </div>
 
-  <!-- Kanban Grid -->
-  <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+  <!-- Interactive PLAN (TO DO -> READY) & CODE (READY -> IN PROGRESS) AGY Model Selector Modal -->
+  <div id="modelSelectorModal" class="hidden fixed inset-0 bg-slate-950/85 backdrop-blur-sm z-50 flex items-center justify-center p-4" onclick="if(event.target===this) closeModelSelectorModal(true)">
+    <div class="bg-[var(--card,#1e293b)] border border-purple-500/50 rounded-2xl shadow-2xl w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden">
+      <div class="p-4 border-b border-[var(--border,#334155)] flex items-start justify-between gap-3 bg-slate-900/75">
+        <div>
+          <div class="flex items-center gap-2 flex-wrap mb-1">
+            <span id="modelModalModeBadge" class="badge bg-purple-500/20 text-purple-300 border border-purple-500/40 rounded px-2 py-0.5 text-xs font-bold">📐 SELECT AGY PLANNING MODEL</span>
+            <span id="modelModalTaskId" class="font-mono text-xs font-bold text-[var(--primary,#60a5fa)]"></span>
+            <span id="modelModalEffortBadge" class="hidden badge border rounded px-2 py-0.5 text-xs"></span>
+          </div>
+          <h2 id="modelModalTitle" class="text-sm font-bold text-white leading-snug">Choose the Best Credit-Optimized AGY Model to Run This Ticket</h2>
+          <p id="modelModalSubtitle" class="text-xs text-slate-400 mt-0.5"></p>
+        </div>
+        <button onclick="closeModelSelectorModal(true)" class="text-slate-400 hover:text-white text-sm px-2 py-1 rounded-lg hover:bg-slate-800 cursor-pointer">✕</button>
+      </div>
+      <div id="modelSelectorBody" class="p-4 overflow-y-auto flex-1 space-y-2.5 text-xs text-slate-200"></div>
+      <div class="p-3 border-t border-[var(--border,#334155)] bg-slate-900/80 flex items-center justify-between gap-2">
+        <span id="modelModalFooterHint" class="text-[11px] text-slate-400">💡 Clicking a model updates the ticket column, auto-switches AGY via <code>--model</code>, and copies the command to your clipboard.</span>
+        <button onclick="closeModelSelectorModal(true)" class="bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold px-3 py-1.5 rounded-lg cursor-pointer">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Verbose Save Credits & AGY Model ROI Advisor Modal -->
+  <div id="creditAdvisorModal" class="hidden fixed inset-0 bg-slate-950/85 backdrop-blur-sm z-50 flex items-center justify-center p-4" onclick="if(event.target===this) closeCreditAdvisor()">
+    <div class="bg-[var(--card,#1e293b)] border border-emerald-500/40 rounded-2xl shadow-2xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden">
+      <div class="p-4 border-b border-[var(--border,#334155)] flex items-start justify-between gap-3 bg-slate-900/70">
+        <div>
+          <div class="flex items-center gap-2 flex-wrap mb-1">
+            <span class="badge bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 rounded px-2 py-0.5 text-xs font-bold">💰 SAVE CREDITS &amp; AGY MODEL ROI ADVISOR</span>
+            <span id="advisorTicketBadge" class="font-mono text-xs font-bold text-blue-400"></span>
+          </div>
+          <h2 id="advisorModalTitle" class="text-sm font-bold text-white leading-snug">Maximize Your Quality-to-Used-Credits Ratio Across All Deployed AGY Models</h2>
+          <p class="text-xs text-slate-400 mt-0.5">Synchronized with Google Gemini Models, External Partner Models (separate quota pool), and Google Orchestrators.</p>
+        </div>
+        <button onclick="closeCreditAdvisor()" class="text-slate-400 hover:text-white text-sm px-2 py-1 rounded-lg hover:bg-slate-800 cursor-pointer">✕</button>
+      </div>
+      <div id="creditAdvisorBody" class="p-4 overflow-y-auto flex-1 space-y-4 text-xs text-slate-200"></div>
+      <div class="p-3 border-t border-[var(--border,#334155)] bg-slate-900/80 flex items-center justify-between gap-2">
+        <span class="text-[11px] text-slate-400">💡 Always run <code class="text-emerald-300">/start</code> after finishing a ticket to reset active context delta to 0.0 KB (100% history preserved on disk).</span>
+        <button onclick="closeCreditAdvisor()" class="bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold px-3 py-1.5 rounded-lg cursor-pointer">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Minimalist Isolated TO DO-Only /backlog-add Modal (FEAT-143 / FEAT-144: AGY Branding + Native Record Audio Vector Icon · 0 Tokens) -->
+  <div id="todoIdeaModal" class="hidden fixed inset-0 bg-slate-950/75 backdrop-blur-sm z-50 flex items-center justify-center p-4" onclick="if(event.target===this) closeTodoIdeaModal()">
+    <div class="bg-[var(--card,#1e293b)] border border-[var(--card-border,var(--border,#334155))] rounded-2xl shadow-2xl w-full max-w-md overflow-hidden text-[var(--foreground,#f8fafc)]" onclick="event.stopPropagation()">
+      <div class="px-4 py-3 border-b border-[var(--border,#334155)] flex items-center justify-between gap-2 bg-[var(--background,#0f172a)]/80">
+        <div class="flex items-center gap-2">
+          <span class="inline-flex items-center gap-1 text-xs font-bold text-[var(--primary,#60a5fa)]"><span>✦</span> /backlog-add</span>
+          <span class="text-[11px] text-[var(--muted-foreground,#94a3b8)]">· AGY Isolated Capture · Auto-configured</span>
+        </div>
+        <button onclick="closeTodoIdeaModal()" class="text-[var(--muted-foreground,#94a3b8)] hover:text-[var(--foreground,#f8fafc)] text-sm px-1.5 py-0.5 rounded hover:bg-[var(--border,#334155)]/60 cursor-pointer">✕</button>
+      </div>
+      <div class="p-4 space-y-3">
+        <div class="relative">
+          <textarea id="todoIdeaInput" rows="3" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();submitIsolatedTodoIdea();}else if(event.key==='Escape'){closeTodoIdeaModal();}" placeholder="Describe or record your idea... (ID, type, priority, files &amp; effort are auto-configured)" class="w-full bg-[var(--background,#0f172a)] border border-[var(--border,#334155)] rounded-xl pl-3 pr-11 py-2.5 text-xs text-[var(--foreground,#f8fafc)] placeholder-[var(--placeholder,#64748b)] focus:outline-none focus:border-[var(--primary,#3b82f6)] resize-none"></textarea>
+          <button id="todoVoiceBtn" type="button" onclick="toggleTodoIdeaVoice(event)" class="absolute right-2 bottom-2.5 bg-[var(--card,#1e293b)] hover:bg-[var(--border,#334155)] text-[var(--muted-foreground,#94a3b8)] hover:text-[var(--foreground,#f8fafc)] border border-[var(--border,#334155)] rounded-lg px-2 py-1.5 text-xs font-semibold transition cursor-pointer flex items-center gap-1" title="Record Audio" aria-label="Record Audio">
+            <span id="todoVoiceIcon" class="inline-flex items-center gap-1">${AGY_RECORD_AUDIO_SVG}</span>
+          </button>
+        </div>
+        <div id="todoVoiceStatus" class="hidden text-[11px] text-rose-300 flex items-center gap-1.5">
+          <span id="todoVoicePing" class="w-2 h-2 rounded-full bg-rose-500 animate-ping"></span>
+          <span id="todoVoiceText">Recording Audio... speak your idea (click Stop to transcribe)</span>
+        </div>
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-[11px] text-[var(--muted-foreground,#94a3b8)]">Press <kbd class="px-1 py-0.5 bg-[var(--background,#0f172a)] border border-[var(--border,#334155)] rounded text-[10px] font-mono">Enter</kbd> to save · <kbd class="px-1 py-0.5 bg-[var(--background,#0f172a)] border border-[var(--border,#334155)] rounded text-[10px] font-mono">Esc</kbd> to cancel</span>
+          <button onclick="submitIsolatedTodoIdea()" class="bg-[var(--primary,#3b82f6)] hover:opacity-90 text-[var(--primary-foreground,#ffffff)] text-xs font-bold px-3.5 py-1.5 rounded-lg shadow transition cursor-pointer">
+            Add to TO DO
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Kanban Grid (4-Column Lifecycle: To-Do -> Ready (Planned) -> In Progress -> Done) -->
+  <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
     
-    <!-- Column: Backlog / To-Do -->
-    <div id="wrap-todo" ondragover="handleColumnDragOver(event, 'todo')" ondragleave="handleColumnDragLeave(event, 'todo')" ondrop="handleColumnDrop(event, 'todo')" class="bg-[var(--card,#1e293b)]/40 border border-[var(--border,#334155)] rounded-xl p-3 flex flex-col transition-colors">
+    <!-- Column 1: Backlog / To-Do (Needs Planning — Click empty space to /backlog-add isolated idea, FEAT-143) -->
+    <div id="wrap-todo" onclick="handleTodoColumnClick(event)" ondragover="handleColumnDragOver(event, 'todo')" ondragleave="handleColumnDragLeave(event, 'todo')" ondrop="handleColumnDrop(event, 'todo')" class="bg-[var(--card,#1e293b)]/40 border border-[var(--border,#334155)] hover:border-amber-500/45 rounded-xl p-3 flex flex-col transition-colors cursor-pointer" title="Click empty space in TO DO to /backlog-add a new idea (isolated from active turn)">
       <div class="flex items-center justify-between pb-2 mb-2 border-b border-[var(--border,#334155)] gap-1">
         <div class="flex items-center gap-1.5">
           <span class="w-2 h-2 rounded-full bg-amber-400"></span>
           <h2 class="text-xs font-bold uppercase tracking-wider text-[var(--foreground,#f8fafc)]">To-Do / Backlog</h2>
         </div>
         <div class="flex items-center gap-1.5">
+          <button id="select-all-todo" onclick="toggleSelectColumn('todo', event)" class="text-[11px] bg-[var(--background,#0f172a)]/80 hover:bg-[var(--card,#1e293b)] text-[var(--muted-foreground,#94a3b8)] hover:text-[var(--foreground,#f8fafc)] border border-[var(--border,#334155)] px-2 py-0.5 rounded font-medium transition cursor-pointer" title="Select all TO DO tickets for batch Plan or Orchestrator Code">☑ All</button>
+          <button onclick="openTodoIdeaModal(event)" class="text-[11px] bg-amber-500/20 hover:bg-amber-500/35 text-amber-200 border border-amber-500/40 px-2 py-0.5 rounded font-semibold transition cursor-pointer" title="Open isolated /backlog-add Idea Modal (0 tokens · does not disturb active turn)">+ Idea</button>
           <button id="sort-btn-todo" onclick="cycleColumnSort('todo')" class="text-[11px] bg-slate-800/90 hover:bg-slate-700 text-slate-300 border border-slate-600/60 px-2 py-0.5 rounded font-medium transition cursor-pointer" title="Click to toggle column sort: Newest → Oldest / Oldest → Newest / Manual Order">✋ Manual</button>
           <span id="count-todo" class="text-xs bg-[var(--card,#1e293b)] px-1.5 py-0.5 rounded font-mono text-[var(--muted-foreground,#94a3b8)]">${initialTodo.length}</span>
         </div>
       </div>
       <div id="col-todo" class="space-y-2.5 flex-1 overflow-y-auto max-h-[70vh] pr-1 min-h-[120px]">${todoHtml}</div>
+      <div onclick="openTodoIdeaModal(event)" class="mt-2.5 pt-2 border-t border-dashed border-amber-500/30 text-center text-[11px] text-amber-300/80 hover:text-amber-200 py-1.5 rounded-lg hover:bg-amber-500/10 transition cursor-pointer select-none">
+        ➕ Click anywhere in TO DO to <code>/backlog-add</code> an idea (0 tokens · isolated)
+      </div>
+    </div>
+
+    <!-- Column 2: Ready (Planned — Switch Model Down & Execute) -->
+    <div id="wrap-ready" ondragover="handleColumnDragOver(event, 'ready')" ondragleave="handleColumnDragLeave(event, 'ready')" ondrop="handleColumnDrop(event, 'ready')" class="bg-[var(--card,#1e293b)]/40 border border-purple-500/35 rounded-xl p-3 flex flex-col transition-colors">
+      <div class="flex items-center justify-between pb-2 mb-2 border-b border-purple-500/30 gap-1">
+        <div class="flex items-center gap-1.5">
+          <span class="w-2 h-2 rounded-full bg-purple-400"></span>
+          <h2 class="text-xs font-bold uppercase tracking-wider text-purple-200" title="Planned or /backlog-plan tickets ready for low-cost workhorse execution">Ready (Planned)</h2>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <button id="select-all-ready" onclick="toggleSelectColumn('ready', event)" class="text-[11px] bg-[var(--background,#0f172a)]/80 hover:bg-[var(--card,#1e293b)] text-[var(--muted-foreground,#94a3b8)] hover:text-[var(--foreground,#f8fafc)] border border-[var(--border,#334155)] px-2 py-0.5 rounded font-medium transition cursor-pointer" title="Select all READY tickets for Google Orchestrator simultaneous execution">☑ All</button>
+          <button id="sort-btn-ready" onclick="cycleColumnSort('ready')" class="text-[11px] bg-slate-800/90 hover:bg-slate-700 text-slate-300 border border-slate-600/60 px-2 py-0.5 rounded font-medium transition cursor-pointer" title="Click to toggle column sort: Newest → Oldest / Oldest → Newest / Manual Order">✋ Manual</button>
+          <span id="count-ready" class="text-xs bg-purple-500/20 text-purple-200 border border-purple-500/30 px-1.5 py-0.5 rounded font-mono">${initialReady.length}</span>
+        </div>
+      </div>
+      <div id="col-ready" class="space-y-2.5 flex-1 overflow-y-auto max-h-[70vh] pr-1 min-h-[120px]">${readyHtml}</div>
     </div>
 
     <!-- Column: In Progress & Testing -->
@@ -1334,18 +2706,44 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
 
   </div>
 
+  <!-- Floating Multi-Ticket Batch Action Bar (FEAT-146: TO DO & READY Orchestrator Batching) -->
+  <div id="multiSelectActionBar" class="hidden fixed bottom-4 left-1/2 -translate-x-1/2 z-40 bg-[var(--card,#1e293b)]/95 backdrop-blur-md border border-[var(--primary,#3b82f6)] rounded-2xl shadow-2xl px-4 py-2.5 flex flex-wrap items-center justify-center gap-2.5 max-w-[95vw]">
+    <div class="flex items-center gap-2">
+      <span id="multiSelectCountBadge" class="badge bg-[var(--primary,#3b82f6)] text-[var(--primary-foreground,#ffffff)] rounded-full px-2.5 py-0.5 text-xs font-bold">0 SELECTED</span>
+      <span id="multiSelectIdsPreview" class="text-xs font-mono text-[var(--muted-foreground,#94a3b8)] max-w-[240px] truncate"></span>
+    </div>
+    <div class="flex items-center gap-2 flex-wrap">
+      <button id="batchPlanBtn" onclick="openBatchModelSelector('plan', event)" class="bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold px-3 py-1.5 rounded-lg shadow transition cursor-pointer flex items-center gap-1" title="Plan all selected tickets & move to READY">
+        <span>📐</span> PLAN NOW (<span id="batchPlanCount">0</span>)
+      </button>
+      <button id="batchCodeBtn" onclick="openBatchModelSelector('code', event)" class="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold px-3 py-1.5 rounded-lg shadow transition cursor-pointer flex items-center gap-1" title="Execute all selected tickets simultaneously via Google Orchestrator">
+        <span>🎛️</span> CODE NOW · Orchestrator (<span id="batchCodeCount">0</span>)
+      </button>
+      <button onclick="clearTicketMultiSelect(event)" class="bg-[var(--background,#0f172a)] hover:bg-[var(--border,#334155)] text-[var(--muted-foreground,#94a3b8)] hover:text-[var(--foreground,#f8fafc)] border border-[var(--border,#334155)] text-xs font-semibold px-2.5 py-1.5 rounded-lg transition cursor-pointer">
+        ✕ Clear
+      </button>
+    </div>
+  </div>
+
   <script>
     let rawData = ${jsonString};
     const BRIDGE_URL = 'http://127.0.0.1:${DEFAULT_PORT}';
     let currentFilter = 'all';
+    let branchOnlyMode = true;
+    let inspectorShowFullPlan = false;
     let bridgeOnline = false;
     let activeAttachTaskId = null;
     let activeInspectTaskId = null;
     let inspectorOwnerFilter = 'all';
     let draggedTaskId = null;
+    let selectedTicketIds = new Set();
+    const AGY_RECORD_AUDIO_SVG = ${JSON.stringify(AGY_RECORD_AUDIO_SVG)};
+    const AGY_STOP_AUDIO_SVG = ${JSON.stringify(AGY_STOP_AUDIO_SVG)};
+    const AGY_SPINNER_SVG = ${JSON.stringify(AGY_SPINNER_SVG)};
     const initialMetaSorts = (rawData.meta && rawData.meta.columnSorts) || {};
     let columnSorts = {
       todo: initialMetaSorts.todo || 'custom',
+      ready: initialMetaSorts.ready || 'custom',
       in_progress: initialMetaSorts.in_progress || 'custom',
       done: initialMetaSorts.done || 'custom'
     };
@@ -1401,6 +2799,10 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
       }
       const task = rawData.tasks.find(t => t.id === taskId);
       if (!task) return;
+      if (isClientTaskPlanningLocked(task)) {
+        showToast('🔒 [' + taskId + '] is currently being planned in READY — locked until Implementation Plan is finalized.');
+        return;
+      }
       openTaskInspector(taskId, event);
     }
 
@@ -1410,6 +2812,10 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
       }
       const task = rawData.tasks.find(t => t.id === taskId);
       if (!task) return;
+      if (isClientTaskPlanningLocked(task)) {
+        showToast('🔒 [' + taskId + '] is currently being planned in READY — locked until Implementation Plan is finalized.');
+        return;
+      }
       activeInspectTaskId = taskId;
       inspectorOwnerFilter = 'all';
       getClientTaskActionItems(task);
@@ -1604,8 +3010,167 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
       showToast('✅ Marked your action items done & copied verification prompt for Antigravity!');
     }
 
+    function openPlanFromInspector(ev) {
+      if (ev) ev.stopPropagation();
+      if (!activeInspectTaskId) return;
+      const tid = activeInspectTaskId;
+      closeTaskInspector();
+      openModelSelectorModal(tid, 'plan', ev);
+    }
+
+    function openCodeFromInspector(ev) {
+      if (ev) ev.stopPropagation();
+      if (!activeInspectTaskId) return;
+      const tid = activeInspectTaskId;
+      closeTaskInspector();
+      openModelSelectorModal(tid, 'code', ev);
+    }
+
+    function getRecommendedExecutionEffort(taskOrTasks) {
+      const tasks = Array.isArray(taskOrTasks) ? taskOrTasks.filter(Boolean) : (taskOrTasks ? [taskOrTasks] : []);
+      const combinedText = tasks.map(t => ((t.id || '') + ' ' + (t.title || '') + ' ' + (t.description || '') + ' ' + (t.spec || '') + ' ' + (t.components || []).join(' ')).toLowerCase()).join(' ');
+      const maxComps = tasks.reduce((m, t) => Math.max(m, Array.isArray(t.components) ? t.components.length : 0), 0);
+      const hasExplicitHigh = tasks.some(t => String(t.recommendedEffort || '').toLowerCase() === 'high' || /suggested(?: execution)? effort:\\s*high|high effort/i.test((t.description || '') + ' ' + (t.spec || '')));
+      const hasHighPrio = tasks.some(t => String(t.priority || '').toLowerCase() === 'high');
+      const hasRefactorOrComplex = tasks.some(t => String(t.type || '').toLowerCase() === 'refactor') || /\\b(oauth|auth|security|schema|migration|concurrency|architect|p0|brick|fleet|branding|orchestrator|parity|modal|voice|simultaneous)\\b/.test(combinedText);
+      if (tasks.length > 1 || hasExplicitHigh || hasHighPrio || maxComps >= 3 || hasRefactorOrComplex) {
+        return {
+          level: 'high',
+          label: 'HIGH',
+          flag: '/effort high',
+          badgeClass: 'bg-rose-500/20 text-rose-200 border-rose-500/45',
+          boxClass: 'bg-rose-500/10 border-rose-500/35 text-rose-200',
+          reason: tasks.length > 1
+            ? ('Multi-ticket batch (' + tasks.length + ' tickets) — High Effort coordinates parallel dependencies without regressions.')
+            : 'High-priority / multi-component ticket — High Effort recommended for thorough architecture & full test verification.'
+        };
+      }
+      const allMicro = tasks.length === 1 && String(tasks[0].priority || '').toLowerCase() === 'low' && maxComps <= 1;
+      if (allMicro) {
+        return {
+          level: 'low',
+          label: 'LOW',
+          flag: '/effort low',
+          badgeClass: 'bg-emerald-500/20 text-emerald-200 border-emerald-500/40',
+          boxClass: 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200',
+          reason: 'Low-complexity scoped change — Low Effort maximizes speed and credit savings.'
+        };
+      }
+      return {
+        level: 'medium',
+        label: 'MEDIUM',
+        flag: '/effort medium',
+        badgeClass: 'bg-amber-500/20 text-amber-200 border-amber-500/40',
+        boxClass: 'bg-amber-500/10 border-amber-500/30 text-amber-200',
+        reason: 'Standard feature/fix — Medium Effort balances throughput and credit efficiency.'
+      };
+    }
+
+    function toggleInspectorFullPlan() {
+      inspectorShowFullPlan = !inspectorShowFullPlan;
+      renderTaskInspectorModal();
+    }
+
+    async function completeWithResidualFromInspector() {
+      if (!activeInspectTaskId) return;
+      const task = rawData.tasks.find(t => t.id === activeInspectTaskId);
+      if (!task) return;
+      const pendingItems = getClientTaskActionItems(task).filter(i => !i.done).map(i => i.text);
+      let residualList = pendingItems;
+      if (residualList.length === 0) {
+        const entered = window.prompt('Enter residual follow-up task(s) separated by "|" (e.g. "Add mobile E2E test|Update docs"):', '');
+        if (!entered || !entered.trim()) return;
+        residualList = entered.split('|').map(s => s.trim()).filter(Boolean);
+      }
+      if (residualList.length === 0) return;
+
+      closeTaskInspector();
+      task.status = 'in_progress';
+      task.coreCompleted = true;
+      task.collapsed = true;
+      const letters = 'abcdefghijklmnopqrstuvwxyz';
+      let lIdx = 0;
+      const spawned = [];
+      for (const rTitle of residualList) {
+        while (lIdx < letters.length && rawData.tasks.some(t => t.id.toLowerCase() === (task.id + letters[lIdx]).toLowerCase())) {
+          lIdx++;
+        }
+        const suffix = letters[lIdx++] || String(lIdx);
+        const childId = task.id + suffix;
+        const child = {
+          id: childId,
+          parentId: task.id,
+          isResidualChild: true,
+          residualLetter: suffix,
+          type: task.type || 'feature',
+          title: rTitle,
+          status: 'in_progress',
+          collapsed: false,
+          priority: task.priority || 'medium',
+          components: Array.isArray(task.components) ? [...task.components] : [],
+          attachments: [],
+          description: 'Residual follow-up (' + suffix + ') under [' + task.id + ']: ' + rTitle,
+          branch: task.branch || (rawData.gitContext && rawData.gitContext.branch) || 'main'
+        };
+        rawData.tasks.push(child);
+        spawned.push(childId);
+      }
+      renderBoard();
+      const res = await callLocalBridge('/api/done-residual', {
+        repoRoot: rawData.repoRoot,
+        id: task.id,
+        residuals: residualList
+      });
+      if (res && res.ok) {
+        showToast('🧩 Kept [' + task.id + '] collapsed in IN PROGRESS & created residual children: ' + spawned.join(', '));
+      } else {
+        const cmd = 'npm run backlog done ' + task.id + ' --residual "' + residualList.join('|').replace(/"/g, '\\\\"') + '"';
+        copyTextToClipboard(cmd, true, task.id);
+        showToast('🧩 Spawned ' + spawned.join(', ') + ' — CLI command copied to persist!');
+      }
+    }
+
+    function toggleCardCollapse(taskId, ev) {
+      if (ev) ev.stopPropagation();
+      const task = rawData.tasks.find(t => t.id === taskId);
+      if (!task) return;
+      task.collapsed = !task.collapsed;
+      renderBoard();
+    }
+
+    function toggleBranchFilter() {
+      branchOnlyMode = !branchOnlyMode;
+      const btn = document.getElementById('branchFilterToggle');
+      if (btn) {
+        if (branchOnlyMode) {
+          btn.textContent = '🌿 Branch Only';
+          btn.className = 'bg-cyan-500/20 text-cyan-200 border border-cyan-500/40 text-xs px-2.5 py-1 rounded-md font-semibold cursor-pointer';
+        } else {
+          btn.textContent = '🌐 All Branches';
+          btn.className = 'bg-slate-800 text-slate-300 border border-slate-600 text-xs px-2.5 py-1 rounded-md font-semibold cursor-pointer';
+        }
+      }
+      renderBoard();
+    }
+
+    function isClientTaskInActiveBranch(task) {
+      if (!branchOnlyMode) return true;
+      const ctx = rawData.gitContext;
+      if (!ctx || !ctx.hasGit || !ctx.branch || ctx.branch === 'HEAD') return true;
+      const activeBranches = Array.isArray(task.activeBranches) ? task.activeBranches : [];
+      if (task.branch === ctx.branch || activeBranches.includes(ctx.branch)) return true;
+      if (ctx.isLinkedWorktree || (ctx.branch !== 'main' && ctx.branch !== 'master')) return false;
+      return !task.branch && activeBranches.length === 0;
+    }
+
     async function markInspectedTaskDone() {
       if (!activeInspectTaskId) return;
+      const task = rawData.tasks.find(t => t.id === activeInspectTaskId);
+      const pending = task ? getClientTaskActionItems(task).filter(i => !i.done) : [];
+      if (task && pending.length > 0 && !task.isResidualChild) {
+        await completeWithResidualFromInspector();
+        return;
+      }
       const id = activeInspectTaskId;
       closeTaskInspector();
       await updateTaskStatus(id, 'done');
@@ -1626,8 +3191,116 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
       document.getElementById('inspectorTaskDesc').textContent = task.description || task.spec || '';
       document.getElementById('inspectorWaitingOnInput').value = task.waitingOn || '';
 
+      const branchBadge = document.getElementById('inspectorBranchBadge');
+      if (branchBadge) {
+        if (task.branch) {
+          branchBadge.textContent = '🌿 ' + task.branch;
+          branchBadge.classList.remove('hidden');
+        } else {
+          branchBadge.classList.add('hidden');
+        }
+      }
+
+      const effortInfo = getRecommendedExecutionEffort(task);
+      const effortBadge = document.getElementById('inspectorEffortBadge');
+      if (effortBadge) {
+        effortBadge.textContent = '🔥 Suggested Execution Effort: ' + effortInfo.label + ' (' + effortInfo.flag + ')';
+        effortBadge.className = 'badge border rounded px-2 py-0.5 text-xs ' + effortInfo.badgeClass;
+        effortBadge.title = effortInfo.reason;
+      }
+
+      const canPlanOrCode = task.status === 'todo' || task.status === 'ready';
+      const planBtnLabel = task.status === 'todo' ? '<span>📐</span> PLAN NOW' : '<span>📐</span> RE-PLAN NOW';
+      const headerPlanBtn = document.getElementById('inspectorHeaderPlanBtn');
+      const footerPlanBtn = document.getElementById('inspectorFooterPlanBtn');
+      const headerCodeBtn = document.getElementById('inspectorHeaderCodeBtn');
+      const footerCodeBtn = document.getElementById('inspectorFooterCodeBtn');
+      if (headerPlanBtn) {
+        headerPlanBtn.innerHTML = planBtnLabel;
+        headerPlanBtn.classList.toggle('hidden', !canPlanOrCode);
+      }
+      if (footerPlanBtn) {
+        footerPlanBtn.innerHTML = planBtnLabel;
+        footerPlanBtn.classList.toggle('hidden', !canPlanOrCode);
+      }
+      if (headerCodeBtn) headerCodeBtn.classList.toggle('hidden', !canPlanOrCode);
+      if (footerCodeBtn) footerCodeBtn.classList.toggle('hidden', !canPlanOrCode);
+
+      // Render Universal Execution & Plan Examination View (TO DO, READY & IN PROGRESS — FEAT-138 / FEAT-145 / BUG-115)
+      const planExamEl = document.getElementById('inspectorPlanExamination');
+      if (planExamEl) {
+        if (task.status !== 'done') {
+          const isReadyOrPlanned = task.status === 'ready' || Boolean(task.extractedPlanSection) || Boolean(task.plannedAt);
+          const planMd = inspectorShowFullPlan
+            ? (rawData.implementationPlanMd || task.extractedPlanSection || task.spec || task.description || '')
+            : (task.extractedPlanSection || task.spec || task.description || (task.status === 'ready' ? rawData.implementationPlanMd : '') || '');
+          const codeOptions = getModelOptionsForTicket(task, 'code');
+          const safeId = escapeAttr(task.id);
+          const compsHtml = (task.components && task.components.length > 0)
+            ? task.components.map(c => '<span class="font-mono text-[11px] bg-[var(--background,#0f172a)] text-[var(--foreground,#e2e8f0)] border border-[var(--border,#334155)] px-1.5 py-0.5 rounded">' + escapeHtml(c) + '</span>').join(' ')
+            : '<span class="text-[var(--muted-foreground,#94a3b8)] text-[11px]">Auto-discovered during planning / execution</span>';
+          const boxHeaderTitle = isReadyOrPlanned
+            ? '📐 Implementation Plan, Effort &amp; Execution Controls'
+            : '🚀 Ticket Plan / Code Launchpad &amp; Execution Effort';
+          const inlinePlanLabel = task.status === 'todo' ? '📐 PLAN NOW' : '📐 RE-PLAN NOW';
+          const inspectorActionControls = canPlanOrCode
+            ? \`<button onclick="openPlanFromInspector(event)" class="bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold px-2.5 py-1 rounded-lg shadow transition cursor-pointer">\${inlinePlanLabel}</button>
+               <button onclick="openCodeFromInspector(event)" class="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold px-2.5 py-1 rounded-lg shadow transition cursor-pointer">💻 CODE NOW</button>\`
+            : \`<button onclick="updateTaskStatus('\${safeId}', 'todo'); closeTaskInspector();" class="bg-slate-800 hover:bg-slate-700 text-amber-200 border border-slate-600 text-xs font-semibold px-2.5 py-1 rounded-lg transition cursor-pointer" title="Return IN PROGRESS ticket to TO DO before re-planning (BUG-115)">↩️ Move back to TO DO to Re-Plan</button>\`;
+          const quickLaunchSection = canPlanOrCode
+            ? \`<div class="space-y-1.5">
+                <div class="text-[11px] font-bold text-emerald-300 uppercase tracking-wider">⚡ Quick Launch with AGY Model (Suggested Effort: \${effortInfo.label}):</div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  \${codeOptions.map(opt => \`
+                    <button onclick="closeTaskInspector(); confirmModelAndRun('\${safeId}', 'code', '\${escapeAttr(opt.name)}', '\${escapeAttr(opt.modelId)}', '\${escapeAttr(opt.effort)}')" class="text-left p-2 rounded-lg border transition cursor-pointer \${opt.recommended ? 'border-emerald-400/70 bg-emerald-950/40 hover:bg-emerald-900/50' : 'border-[var(--border,#334155)] bg-[var(--card,#1e293b)]/80 hover:border-slate-500'}">
+                      <div class="flex items-center justify-between gap-1">
+                        <span class="font-bold text-[var(--foreground,#ffffff)] text-xs">\${escapeHtml(opt.name)}</span>
+                        \${opt.recommended ? '<span class="text-[10px] font-bold text-amber-300">🏆 Best ROI</span>' : ''}
+                      </div>
+                      <div class="text-[11px] text-emerald-300/90 font-mono mt-0.5">\${escapeHtml(opt.burn)} · /effort \${escapeHtml(opt.effort)}</div>
+                      <div class="text-[10px] text-[var(--muted-foreground,#94a3b8)] mt-0.5 line-clamp-1">\${escapeHtml(opt.pool)}</div>
+                    </button>
+                  \`).join('')}
+                </div>
+              </div>\`
+            : \`<div class="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">ℹ️ This ticket is <strong>IN PROGRESS</strong>. To re-plan or switch tracks, move it back to <strong>TO DO</strong> first (0 agent turns execute outside PLAN/CODE transitions).</div>\`;
+          planExamEl.innerHTML = \`
+            <div class="bg-[var(--background,#0f172a)]/65 border border-purple-500/40 rounded-xl p-3.5 space-y-3">
+              <div class="flex items-center justify-between flex-wrap gap-2">
+                <div class="flex items-center gap-2">
+                  <span class="text-xs font-bold text-purple-200">\${boxHeaderTitle}</span>
+                  \${task.plannedAt ? '<span class="text-[10px] font-mono text-purple-300/80">Planned: ' + escapeHtml(String(task.plannedAt).slice(0, 16).replace('T', ' ')) + '</span>' : ''}
+                </div>
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  \${rawData.implementationPlanMd ? '<button onclick="toggleInspectorFullPlan()" class="text-[11px] bg-[var(--card,#1e293b)] hover:bg-[var(--border,#334155)] text-purple-200 border border-purple-500/35 px-2 py-1 rounded cursor-pointer">' + (inspectorShowFullPlan ? '🔎 Ticket Section Only' : '📄 Full implementation_plan.md') + '</button>' : ''}
+                  \${inspectorActionControls}
+                </div>
+              </div>
+              <div class="border rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs \${effortInfo.boxClass}">
+                <div><strong>🔥 Suggested Execution Effort: \${effortInfo.label}</strong> <code class="font-mono px-1.5 py-0.5 rounded bg-black/30">\${effortInfo.flag}</code></div>
+                <span class="text-[11px] opacity-90">\${escapeHtml(effortInfo.reason)}</span>
+              </div>
+              <div class="text-xs text-[var(--muted-foreground,#cbd5e1)] flex flex-wrap items-center gap-1.5">
+                <strong class="text-[var(--foreground,#e2e8f0)]">Target Files:</strong> \${compsHtml}
+              </div>
+              <div class="bg-[var(--background,#0f172a)] border border-[var(--border,#334155)] rounded-lg p-3 max-h-48 overflow-y-auto">
+                <pre class="whitespace-pre-wrap font-mono text-[11px] text-[var(--foreground,#e2e8f0)] leading-relaxed">\${escapeHtml(planMd || 'No implementation plan recorded yet. Click PLAN NOW to draft implementation_plan.md or CODE NOW to execute directly.')}</pre>
+              </div>
+              \${quickLaunchSection}
+            </div>
+          \`;
+          planExamEl.classList.remove('hidden');
+        } else {
+          planExamEl.classList.add('hidden');
+          planExamEl.innerHTML = '';
+        }
+      }
+
       const statusBadge = document.getElementById('inspectorStatusBadge');
-      if (task.status === 'in_progress' || task.status === 'testing') {
+      if (task.status === 'ready') {
+        statusBadge.textContent = '📐 READY (PLANNED)';
+        statusBadge.className = 'badge rounded px-2 py-0.5 text-xs bg-purple-500/20 text-purple-200 border border-purple-500/40';
+      } else if (task.status === 'in_progress' || task.status === 'testing') {
         statusBadge.textContent = '⚡ IN PROGRESS';
         statusBadge.className = 'badge rounded px-2 py-0.5 text-xs bg-blue-500/20 text-blue-300 border border-blue-500/40';
       } else if (task.status === 'done') {
@@ -1937,6 +3610,371 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
       setBridgeBadge(false);
     }
 
+    function handleTodoColumnClick(event) {
+      if (event && event.target && event.target.closest('.task-card, button, a, input, select, textarea, label')) {
+        return;
+      }
+      openTodoIdeaModal(event);
+    }
+
+    function openTodoIdeaModal(event) {
+      if (event && typeof event.stopPropagation === 'function') {
+        event.stopPropagation();
+      }
+      const modal = document.getElementById('todoIdeaModal');
+      if (!modal) return;
+      const ideaInput = document.getElementById('todoIdeaInput');
+      if (ideaInput) ideaInput.value = '';
+      modal.classList.remove('hidden');
+      if (ideaInput) setTimeout(() => ideaInput.focus(), 20);
+    }
+
+    let todoVoiceMediaStream = null;
+    let todoVoiceMediaRecorder = null;
+    let todoVoiceAudioChunks = [];
+    let todoVoiceRecorderMime = 'audio/webm';
+    let todoVoiceActive = false;
+    let todoVoiceTranscribing = false;
+    let todoVoiceEngine = null; // 'media-recorder' | 'host-mic'
+    let todoVoiceSeconds = 0;
+    let todoVoiceTimer = null;
+
+    function formatTodoVoiceDuration(sec) {
+      const m = Math.floor(sec / 60);
+      const s = String(sec % 60).padStart(2, '0');
+      return m + ':' + s;
+    }
+
+    function setTodoVoiceUI(state, label) {
+      // state: 'idle' | 'recording' | 'transcribing'
+      todoVoiceActive = (state === 'recording');
+      todoVoiceTranscribing = (state === 'transcribing');
+      const btn = document.getElementById('todoVoiceBtn');
+      const icon = document.getElementById('todoVoiceIcon');
+      const status = document.getElementById('todoVoiceStatus');
+      const ping = document.getElementById('todoVoicePing');
+      const text = document.getElementById('todoVoiceText');
+
+      if (btn) {
+        btn.disabled = (state === 'transcribing');
+        btn.title = state === 'recording' ? 'Stop Record Audio' : (state === 'transcribing' ? 'Transcribing Audio...' : 'Record Audio');
+        btn.setAttribute('aria-label', btn.title);
+        if (state === 'recording') {
+          btn.className = 'absolute right-2 bottom-2.5 bg-rose-600 hover:bg-rose-500 text-white border border-rose-400 rounded-lg px-2 py-1.5 text-xs font-semibold transition cursor-pointer flex items-center gap-1 shadow-lg shadow-rose-900/40';
+        } else if (state === 'transcribing') {
+          btn.className = 'absolute right-2 bottom-2.5 bg-[var(--primary,#3b82f6)]/80 text-[var(--primary-foreground,#ffffff)] border border-[var(--primary,#3b82f6)] rounded-lg px-2 py-1.5 text-xs font-semibold transition cursor-wait flex items-center gap-1';
+        } else {
+          btn.className = 'absolute right-2 bottom-2.5 bg-[var(--card,#1e293b)] hover:bg-[var(--border,#334155)] text-[var(--muted-foreground,#94a3b8)] hover:text-[var(--foreground,#f8fafc)] border border-[var(--border,#334155)] rounded-lg px-2 py-1.5 text-xs font-semibold transition cursor-pointer flex items-center gap-1';
+        }
+      }
+      if (icon) {
+        if (state === 'recording') {
+          icon.innerHTML = AGY_STOP_AUDIO_SVG + '<span class="font-mono tabular-nums text-[11px]">' + formatTodoVoiceDuration(todoVoiceSeconds) + '</span>';
+        } else if (state === 'transcribing') {
+          icon.innerHTML = AGY_SPINNER_SVG;
+        } else {
+          icon.innerHTML = AGY_RECORD_AUDIO_SVG;
+        }
+      }
+      if (status) {
+        status.classList.toggle('hidden', state === 'idle');
+        status.className = state === 'transcribing'
+          ? 'text-[11px] text-amber-300 flex items-center gap-1.5'
+          : (state === 'recording' ? 'text-[11px] text-rose-300 flex items-center gap-1.5' : 'hidden text-[11px] text-rose-300 flex items-center gap-1.5');
+      }
+      if (ping) {
+        ping.className = state === 'transcribing'
+          ? 'w-2 h-2 rounded-full bg-amber-400 animate-pulse'
+          : 'w-2 h-2 rounded-full bg-rose-500 animate-ping';
+      }
+      if (text && label) {
+        text.textContent = label;
+      }
+    }
+
+    function clearTodoVoiceTimer() {
+      if (todoVoiceTimer) {
+        clearInterval(todoVoiceTimer);
+        todoVoiceTimer = null;
+      }
+    }
+
+    function startTodoVoiceTimer() {
+      clearTodoVoiceTimer();
+      todoVoiceSeconds = 0;
+      setTodoVoiceUI('recording', 'Record Audio 0:00 — speak your idea, then click Stop to transcribe');
+      todoVoiceTimer = setInterval(() => {
+        todoVoiceSeconds += 1;
+        const dur = formatTodoVoiceDuration(todoVoiceSeconds);
+        const icon = document.getElementById('todoVoiceIcon');
+        const text = document.getElementById('todoVoiceText');
+        if (icon && todoVoiceActive) icon.innerHTML = AGY_STOP_AUDIO_SVG + '<span class="font-mono tabular-nums text-[11px]">' + dur + '</span>';
+        if (text && todoVoiceActive) text.textContent = 'Record Audio ' + dur + ' — speak your idea, then click Stop to transcribe';
+      }, 1000);
+    }
+
+    function appendTranscriptToIdeaInput(transcript) {
+      const cleaned = String(transcript || '').trim();
+      if (!cleaned) return false;
+      const ideaEl = document.getElementById('todoIdeaInput');
+      if (!ideaEl) return false;
+      const existing = ideaEl.value.trim();
+      ideaEl.value = existing ? (existing + ' ' + cleaned) : cleaned;
+      ideaEl.scrollTop = ideaEl.scrollHeight;
+      ideaEl.focus();
+      return true;
+    }
+
+    function blobToBase64(blob) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          const res = String(reader.result || '');
+          const comma = res.indexOf(',');
+          resolve(comma >= 0 ? res.slice(comma + 1) : res);
+        };
+        reader.onerror = () => reject(new Error('Failed to encode audio blob'));
+        reader.readAsDataURL(blob);
+      });
+    }
+
+    async function callBridgeJson(endpoint, payload) {
+      try {
+        const res = await fetch(BRIDGE_URL + endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload || {})
+        });
+        const data = await res.json().catch(() => null);
+        if (res.ok && data) {
+          setBridgeBadge(true);
+          return data;
+        }
+        return data || { ok: false, error: 'Bridge HTTP ' + res.status };
+      } catch (err) {
+        return { ok: false, offline: true, error: err && err.message ? err.message : 'Bridge unreachable' };
+      }
+    }
+
+    function cancelTodoIdeaVoice() {
+      clearTodoVoiceTimer();
+      const engine = todoVoiceEngine;
+      todoVoiceEngine = null;
+      if (todoVoiceMediaRecorder) {
+        try {
+          todoVoiceMediaRecorder.ondataavailable = null;
+          todoVoiceMediaRecorder.onstop = null;
+          if (todoVoiceMediaRecorder.state !== 'inactive') todoVoiceMediaRecorder.stop();
+        } catch (e) {}
+        todoVoiceMediaRecorder = null;
+      }
+      if (todoVoiceMediaStream) {
+        try { todoVoiceMediaStream.getTracks().forEach(t => t.stop()); } catch (e) {}
+        todoVoiceMediaStream = null;
+      }
+      todoVoiceAudioChunks = [];
+      if (engine === 'host-mic') {
+        callBridgeJson('/api/voice-record/cancel', { repoRoot: rawData.repoRoot });
+      }
+      setTodoVoiceUI('idle');
+    }
+
+    async function finishTodoIdeaVoiceAndTranscribe() {
+      if (!todoVoiceActive) return '';
+      clearTodoVoiceTimer();
+      const engine = todoVoiceEngine;
+      todoVoiceEngine = null;
+      const lang = navigator.language || 'en-US';
+
+      if (engine === 'media-recorder' && todoVoiceMediaRecorder) {
+        const recorder = todoVoiceMediaRecorder;
+        const mime = todoVoiceRecorderMime || 'audio/webm';
+        todoVoiceMediaRecorder = null;
+
+        setTodoVoiceUI('transcribing', 'Transcribing recorded audio...');
+
+        const blob = await new Promise((resolve) => {
+          recorder.onstop = () => {
+            const b = new Blob(todoVoiceAudioChunks, { type: mime });
+            todoVoiceAudioChunks = [];
+            if (todoVoiceMediaStream) {
+              try { todoVoiceMediaStream.getTracks().forEach(t => t.stop()); } catch (e) {}
+              todoVoiceMediaStream = null;
+            }
+            resolve(b);
+          };
+          try {
+            if (recorder.state !== 'inactive') recorder.stop();
+            else resolve(new Blob(todoVoiceAudioChunks, { type: mime }));
+          } catch (e) {
+            resolve(new Blob(todoVoiceAudioChunks, { type: mime }));
+          }
+        });
+
+        if (!blob || blob.size < 64) {
+          setTodoVoiceUI('idle');
+          showToast('⚠️ No audio detected — please speak closer to the mic');
+          return '';
+        }
+
+        try {
+          const audioBase64 = await blobToBase64(blob);
+          const res = await callBridgeJson('/api/voice-transcribe', {
+            repoRoot: rawData.repoRoot,
+            audioBase64,
+            mimeType: mime,
+            lang
+          });
+          setTodoVoiceUI('idle');
+          if (res && res.ok) {
+            if (appendTranscriptToIdeaInput(res.transcript)) {
+              showToast('✅ Record Audio transcribed — review or press Enter to add to TO DO');
+              return res.transcript;
+            }
+            showToast('⚠️ No speech recognized — please try speaking again');
+            return '';
+          }
+          showToast('❌ Voice transcription failed: ' + ((res && res.error) || 'Bridge unavailable'));
+        } catch (err) {
+          setTodoVoiceUI('idle');
+          showToast('❌ Voice transcription error: ' + err.message);
+        }
+        return '';
+      }
+
+      if (engine === 'host-mic') {
+        setTodoVoiceUI('transcribing', 'Transcribing microphone audio...');
+        const res = await callBridgeJson('/api/voice-record/stop', {
+          repoRoot: rawData.repoRoot,
+          lang
+        });
+        setTodoVoiceUI('idle');
+        if (res && res.ok) {
+          if (appendTranscriptToIdeaInput(res.transcript)) {
+            showToast('✅ Record Audio transcribed — review or press Enter to add to TO DO');
+            return res.transcript;
+          }
+          showToast('⚠️ No speech recognized — please try speaking again');
+          return '';
+        }
+        showToast('❌ Voice transcription failed: ' + ((res && res.error) || 'Bridge unavailable'));
+        return '';
+      }
+
+      setTodoVoiceUI('idle');
+      return '';
+    }
+
+    async function toggleTodoIdeaVoice(event) {
+      if (event && typeof event.stopPropagation === 'function') {
+        event.stopPropagation();
+      }
+      if (todoVoiceTranscribing) return;
+      const ideaEl = document.getElementById('todoIdeaInput');
+
+      if (todoVoiceActive) {
+        await finishTodoIdeaVoiceAndTranscribe();
+        if (ideaEl) ideaEl.focus();
+        return;
+      }
+
+      // Engine 1 (PlayTask VoiceButton Parity): In-page getUserMedia + MediaRecorder -> POST /api/voice-transcribe
+      if (navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function' && typeof MediaRecorder !== 'undefined') {
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          todoVoiceMediaStream = stream;
+          todoVoiceAudioChunks = [];
+          const preferredMime = (MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported('audio/webm;codecs=opus'))
+            ? 'audio/webm;codecs=opus'
+            : ((MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported('audio/mp4')) ? 'audio/mp4' : '');
+          todoVoiceRecorderMime = preferredMime ? preferredMime.split(';')[0] : 'audio/webm';
+          const recorder = preferredMime ? new MediaRecorder(stream, { mimeType: preferredMime }) : new MediaRecorder(stream);
+          recorder.ondataavailable = (e) => {
+            if (e.data && e.data.size > 0) todoVoiceAudioChunks.push(e.data);
+          };
+          todoVoiceMediaRecorder = recorder;
+          todoVoiceEngine = 'media-recorder';
+          recorder.start(250);
+          startTodoVoiceTimer();
+          return;
+        } catch (iframeMicErr) {
+          // Sandboxed Review Pane iframe without allow="microphone" -> seamlessly fall through to Engine 2 (local macOS bridge host mic)
+        }
+      }
+
+      // Engine 2 (Review Pane Sandboxed Iframe Fallback): Record directly via local bridge macOS AVAudioRecorder -> Gemini/Whisper ASR
+      const hostStart = await callBridgeJson('/api/voice-record/start', { repoRoot: rawData.repoRoot });
+      if (hostStart && hostStart.ok) {
+        todoVoiceEngine = 'host-mic';
+        startTodoVoiceTimer();
+        return;
+      }
+
+      if (ideaEl) ideaEl.focus();
+      if (hostStart && hostStart.offline) {
+        showToast('⚠️ Local Backlog Bridge offline — run "npm run backlog serve" to enable voice capture');
+      } else {
+        showToast('❌ Could not start microphone: ' + ((hostStart && hostStart.error) || 'check macOS Microphone permissions'));
+      }
+    }
+
+    function closeTodoIdeaModal() {
+      cancelTodoIdeaVoice();
+      const modal = document.getElementById('todoIdeaModal');
+      if (modal) modal.classList.add('hidden');
+    }
+
+    async function submitIsolatedTodoIdea() {
+      if (todoVoiceActive) {
+        await finishTodoIdeaVoiceAndTranscribe();
+      }
+      const ideaEl = document.getElementById('todoIdeaInput');
+      const rawIdea = ideaEl ? ideaEl.value.trim() : '';
+      if (!rawIdea) {
+        showToast('⚠️ Please type or dictate an idea first');
+        if (ideaEl) ideaEl.focus();
+        return;
+      }
+
+      closeTodoIdeaModal();
+      const bridgeRes = await callLocalBridge('/api/backlog-add-isolated', {
+        repoRoot: rawData.repoRoot,
+        idea: rawIdea
+      });
+      if (bridgeRes && bridgeRes.ok && bridgeRes.task) {
+        if (!rawData.tasks.some(t => t.id === bridgeRes.task.id)) {
+          rawData.tasks.unshift(bridgeRes.task);
+        }
+        renderBoard();
+        showToast('✅ Added [' + bridgeRes.task.id + '] to TO DO (auto-configured · 0 tokens)!');
+      } else {
+        const isBug = /\\b(bug|fix|regression|crash|broken|error)\\b/i.test(rawIdea);
+        const prefix = isBug ? 'BUG' : 'FEAT';
+        const maxNum = rawData.tasks.reduce((max, t) => {
+          const m = String(t.id || '').match(new RegExp('^' + prefix + '-(\\\\d+)$', 'i'));
+          return m ? Math.max(max, parseInt(m[1], 10)) : max;
+        }, 100);
+        const fallbackId = prefix + '-' + (maxNum + 1);
+        const firstLine = rawIdea.split(/\\r?\\n/)[0].trim();
+        const shortTitle = firstLine.length > 90 ? (firstLine.slice(0, 87).trim() + '...') : firstLine;
+        rawData.tasks.unshift({
+          id: fallbackId,
+          type: isBug ? 'bug' : 'feature',
+          title: shortTitle,
+          status: 'todo',
+          priority: /\\b(p0|p1|urgent|critical|crash|security|oauth)\\b/i.test(rawIdea) ? 'high' : 'medium',
+          components: [],
+          attachments: [],
+          description: rawIdea,
+          branch: (rawData.gitContext && rawData.gitContext.branch) || 'main'
+        });
+        renderBoard();
+        const cmd = '/backlog-add ' + rawIdea;
+        copyTextToClipboard(cmd, false);
+        showToast('📋 Bridge offline — added locally & copied "' + cmd + '"');
+      }
+    }
+
     function toggleQuickAdd() {
       const panel = document.getElementById('quickAddPanel');
       panel.classList.toggle('hidden');
@@ -1961,49 +3999,834 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
       renderBoard();
     }
 
+    function computeTicketCreditAdvice(task) {
+      const text = task
+        ? ((task.id || '') + ' ' + (task.title || '') + ' ' + (task.description || '') + ' ' + (task.spec || '') + ' ' + (task.components || []).join(' ')).toLowerCase()
+        : '';
+      const compCount = task && Array.isArray(task.components) ? task.components.length : 0;
+      const prio = String((task && task.priority) || 'medium').toLowerCase();
+      const type = String((task && task.type) || 'feature').toLowerCase();
+      const status = String((task && task.status) || 'todo').toLowerCase();
+
+      const isSwarm = /\\b(swarm|multi-repo|all repos|parallel|migration across|5 repositories|cross-repo)\\b/.test(text) || compCount >= 6;
+      const isHighRisk = /\\b(oauth|auth|security|schema|migration|concurrency|race|webgl|worker|stripe|billing|brick|architect|p0|production)\\b/.test(text);
+      const isMicro = /\\b(copy|typo|label|css|color|badge|sort|readme|comment|spacing|padding|icon)\\b/.test(text) && compCount <= 1 && prio !== 'high';
+
+      if (status === 'ready') {
+        if (isMicro || prio === 'low') {
+          return {
+            tier: 'low',
+            pillClass: 'bg-emerald-500/20 text-emerald-200 border-emerald-400/50 hover:border-emerald-300',
+            shortBadge: '🎯 READY · Run Direct on Flash (Low/Med) · Skip Argon!',
+            planVerdict: '🎯 TICKET IS READY (PLANNED) → Execute Directly on Low-Cost Model!',
+            savings: '55%–80% fewer credits by keeping Stage B on Flash/Neon',
+            stageA: '✅ Stage A Planning COMPLETE (Ticket is already in the READY column).',
+            stageBGoogle: 'Gemini 3.8 Flash (Low or Medium) — or Gemini 4 Hydrogen (Low)',
+            stageBExternal: 'GPT-OSS 120B (Medium) — or Claude Sonnet 5.5 (Low)',
+            orchestratorNote: '🚫 NEVER use Google Orchestrators or Argon/Opus to execute a single READY ticket!',
+            whyPlan: 'This ticket has already reached the READY (Planned) column. Switch your AGY model picker down to Flash/Hydrogen and execute directly with /backlog-start.',
+            effortPrefix: '/effort low'
+          };
+        }
+        return {
+          tier: 'medium',
+          pillClass: 'bg-emerald-500/20 text-emerald-200 border-emerald-400/50 hover:border-emerald-300',
+          shortBadge: '🎯 READY · Switch DOWN → Neon (Med) / Sonnet 5.5 (Save 65%)',
+          planVerdict: '🎯 TICKET IS READY (PLANNED) → Switch Model DOWN & Execute Stage B!',
+          savings: '55%–80% fewer credits vs. leaving Argon/Opus active during implementation',
+          stageA: '✅ Stage A Planning COMPLETE (Blueprint locked — ticket is in the READY column).',
+          stageBGoogle: 'SWITCH DOWN NOW → Gemini 4 Neon (Medium/High) or Gemini 4 Carbon (Medium)',
+          stageBExternal: 'SWITCH DOWN NOW → Claude Sonnet 5.5 (Medium)',
+          orchestratorNote: '⚠️ Only use Orchestrator (Neon/Carbon) if executing 3+ independent READY sub-tickets in parallel.',
+          whyPlan: 'Because planning credits were already invested to move this ticket into READY, switching your AGY model picker down to Gemini 4 Neon or Claude Sonnet 5.5 captures the full Two-Stage Split Routing credit savings!',
+          effortPrefix: '/effort medium'
+        };
+      }
+      if (isSwarm) {
+        return {
+          tier: 'xhigh',
+          pillClass: 'bg-fuchsia-500/15 text-fuchsia-300 border-fuchsia-500/35 hover:border-fuchsia-400',
+          shortBadge: '🎛️ Orchestrator (Carbon/Neon) · Plan & Split First',
+          planVerdict: 'MANDATORY Separate /backlog-plan + Atomic Split + Orchestrator',
+          savings: '50%–70% better Q/C ROI vs. serial frontier loops',
+          stageA: 'Orchestrator (Argon/Carbon) or Gemini 4 Argon (High) — 1–2 turns to lock plan & split sub-tickets',
+          stageBGoogle: 'Orchestrator (Neon/Carbon) coordinating Gemini 4 Neon (Med) & Gemini 3.8 Flash (High) workers',
+          stageBExternal: 'Claude Sonnet 5.5 (Med) or GPT-OSS 120B (Med) for isolated external-pool workers',
+          orchestratorNote: '✅ Ideal Orchestrator fit! Switch back to Gemini 4 Neon or 3.8 Flash immediately after the swarm finishes.',
+          whyPlan: 'Parallel multi-module or cross-repo work fails without explicit ticket boundaries. Registering & splitting tickets first lets Orchestrator fan out cheap workers in parallel.',
+          effortPrefix: '/effort high'
+        };
+      }
+      if (compCount >= 3 || prio === 'high' || isHighRisk || type === 'refactor') {
+        return {
+          tier: 'high',
+          pillClass: 'bg-purple-500/15 text-purple-300 border-purple-500/35 hover:border-purple-400',
+          shortBadge: '🧠 Plan: Argon/Opus → Exec: Neon/Sonnet (Saves ~65%)',
+          planVerdict: 'SEPARATE Planning Credits (/backlog-plan First) → Switch Model Down for /backlog-start',
+          savings: '55%–80% fewer credits vs. jumping straight into coding on a frontier model',
+          stageA: 'Google: Gemini 4 Argon (High) or Carbon (High) · External: Claude Opus 5.5 (Med/High) [1–2 turns only]',
+          stageBGoogle: 'Switch DOWN after approval → Gemini 4 Neon (Med/High) or Carbon (Med)',
+          stageBExternal: 'Switch DOWN after approval → Claude Sonnet 5.5 (Medium)',
+          orchestratorNote: '⚠️ Only use Orchestrator (Neon) if /backlog-plan splits into 3+ independent parallel sub-tickets.',
+          whyPlan: 'Multi-file, high-priority, or architecture tickets cause expensive mid-flight U-turns if coded ad-hoc. Locking a 1-turn blueprint first and switching down to a workhorse model maximizes Quality/Credits.',
+          effortPrefix: '/effort high'
+        };
+      }
+      if (isMicro || prio === 'low') {
+        return {
+          tier: 'low',
+          pillClass: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35 hover:border-emerald-400',
+          shortBadge: '⚡ Gemini 3.8 Flash (Low) · Direct Start (Skip /plan)',
+          planVerdict: 'SKIP Separate /plan → Direct /backlog-start (Saves ~50% Credits)',
+          savings: '50%–75% fewer credits vs. leaving a frontier model active',
+          stageA: 'Skip separate /backlog-plan — a dedicated planning turn costs as much as this entire 2-turn fix!',
+          stageBGoogle: 'Gemini 3.8 Flash (Low or Medium) — or Gemini 4 Hydrogen (Low)',
+          stageBExternal: 'GPT-OSS 120B (Medium) — or Claude Sonnet 5.5 (Low)',
+          orchestratorNote: '🚫 NEVER use Google Orchestrators for 1-file edits (wastes 4x–6x credits in fan-out overhead).',
+          whyPlan: 'Low-risk boilerplate/UI tweaks have minimal architectural ambiguity. Having this 0-token ticket already gives the model exact scope without burning a separate planning turn.',
+          effortPrefix: '/effort low'
+        };
+      }
+      return {
+        tier: 'medium',
+        pillClass: 'bg-sky-500/15 text-sky-300 border-sky-500/35 hover:border-sky-400',
+        shortBadge: '⚙️ Gemini 4 Neon (Med) / Sonnet 5.5 · Direct Start',
+        planVerdict: 'Ticket-First Direct /backlog-start (Optional /plan only if unclear)',
+        savings: '40%–60% fewer credits vs. ad-hoc chat discovery on Argon/Opus',
+        stageA: 'Optional — skip /plan when spec & components are clear; run /backlog-plan only if edge cases need design review',
+        stageBGoogle: 'Gemini 4 Neon (Medium or High) — or Gemini 4 Hydrogen (High)',
+        stageBExternal: 'Claude Sonnet 5.5 (Medium)',
+        orchestratorNote: '🚫 Avoid Google Orchestrators for 1–2 file tickets.',
+        whyPlan: 'Because this ticket already defines scope offline (0 AI credits), jumping straight to /backlog-start on Gemini 4 Neon or Claude Sonnet 5.5 gives the best daily Quality-to-Credit ratio.',
+        effortPrefix: '/effort medium'
+      };
+    }
+
+    function updateQuickAddRoiPreview() {
+      const box = document.getElementById('quickAddRoiPreview');
+      if (!box) return;
+      const draftTask = {
+        id: (document.getElementById('newId') && document.getElementById('newId').value) || 'NEW',
+        type: (document.getElementById('newType') && document.getElementById('newType').value) || 'feature',
+        priority: (document.getElementById('newPriority') && document.getElementById('newPriority').value) || 'medium',
+        title: (document.getElementById('newTitle') && document.getElementById('newTitle').value) || '',
+        description: (document.getElementById('newDesc') && document.getElementById('newDesc').value) || '',
+        components: []
+      };
+      const adv = computeTicketCreditAdvice(draftTask);
+      box.innerHTML = '💡 <strong>Live Credit-Saving &amp; AGY Model Preview (0 AI Tokens):</strong> ' +
+        '<span class="text-white font-semibold">' + escapeHtml(adv.planVerdict) + '</span><br>' +
+        '• <strong>Best Google Model:</strong> ' + escapeHtml(adv.stageBGoogle) + '<br>' +
+        '• <strong>External Pool Equivalent:</strong> ' + escapeHtml(adv.stageBExternal) + ' · <strong>Estimated Savings:</strong> ' + escapeHtml(adv.savings);
+    }
+
+    function openCreditAdvisor(taskId, ev) {
+      if (ev) ev.stopPropagation();
+      const modal = document.getElementById('creditAdvisorModal');
+      const body = document.getElementById('creditAdvisorBody');
+      const badge = document.getElementById('advisorTicketBadge');
+      const titleEl = document.getElementById('advisorModalTitle');
+      if (!modal || !body) return;
+
+      const task = taskId
+        ? rawData.tasks.find(t => t.id === taskId)
+        : (rawData.tasks.find(t => t.status === 'in_progress') || rawData.tasks.find(t => t.status === 'todo') || null);
+      const adv = computeTicketCreditAdvice(task);
+
+      badge.textContent = task ? ('[' + task.id + '] ' + (task.priority || 'medium').toUpperCase()) : 'WORKSPACE GUIDE';
+      titleEl.textContent = task
+        ? ('Quality-to-Credit ROI Prescription for [' + task.id + ']: ' + task.title)
+        : 'Save Credits & AGY Model Optimization Guide (All 3 Deployed Model Families)';
+
+      const safeId = task ? escapeAttr(task.id) : '';
+      const planBtn = task
+        ? \`<button onclick="closeCreditAdvisor(); planTask('\${safeId}')" class="bg-purple-600/30 hover:bg-purple-600/50 text-purple-200 border border-purple-500/50 text-xs font-semibold px-3 py-1.5 rounded-lg cursor-pointer">📐 Copy Stage 1 Plan Prompt (/effort high /backlog-plan \${escapeHtml(task.id)})</button>\`
+        : '';
+      const execBtn = task
+        ? \`<button onclick="closeCreditAdvisor(); kickoffTask('\${safeId}')" class="bg-blue-600/30 hover:bg-blue-600/50 text-blue-200 border border-blue-500/50 text-xs font-semibold px-3 py-1.5 rounded-lg cursor-pointer">🤖 Copy Stage 2 Execute Prompt (\${escapeHtml(adv.effortPrefix)} /backlog-start \${escapeHtml(task.id)})</button>\`
+        : '';
+
+      body.innerHTML = \`
+        <div class="bg-slate-900/90 border border-emerald-500/35 rounded-xl p-3.5 space-y-2.5">
+          <div class="flex items-center justify-between flex-wrap gap-2">
+            <span class="text-xs font-bold text-emerald-300">🎯 \${escapeHtml(adv.planVerdict)}</span>
+            <span class="badge bg-emerald-500/20 text-emerald-200 border border-emerald-500/40 rounded px-2 py-0.5 text-[11px]">💰 \${escapeHtml(adv.savings)}</span>
+          </div>
+          <p class="text-slate-300 leading-relaxed"><strong>Why this strategy wins on Quality / Credits:</strong> \${escapeHtml(adv.whyPlan)}</p>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5 pt-1">
+            <div class="bg-slate-950/70 border border-purple-500/30 rounded-lg p-2.5">
+              <div class="text-[11px] font-bold text-purple-300 mb-1">1️⃣ Stage A — Separate Planning (/backlog-plan)</div>
+              <div class="text-slate-200">\${escapeHtml(adv.stageA)}</div>
+            </div>
+            <div class="bg-slate-950/70 border border-blue-500/30 rounded-lg p-2.5">
+              <div class="text-[11px] font-bold text-blue-300 mb-1">2️⃣ Stage B — Execution (/backlog-start)</div>
+              <div class="text-slate-200"><strong>Google Pool:</strong> \${escapeHtml(adv.stageBGoogle)}<br><strong>External Pool:</strong> \${escapeHtml(adv.stageBExternal)}</div>
+            </div>
+          </div>
+          <div class="bg-amber-500/10 border border-amber-500/30 rounded-lg p-2 text-amber-200">
+            <strong>🎛️ Google Orchestrator Guardrail:</strong> \${escapeHtml(adv.orchestratorNote)}
+          </div>
+          \${task ? \`<div class="flex flex-wrap gap-2 pt-1">\${planBtn}\${execBtn}</div>\` : ''}
+        </div>
+
+        <div class="bg-purple-950/35 border border-purple-500/35 rounded-xl p-3 space-y-1.5">
+          <div class="text-xs font-bold text-purple-200">📐 4-Column Kanban Credit-Saving Workflow (To-Do → Ready → In Progress → Done)</div>
+          <div class="grid grid-cols-1 sm:grid-cols-4 gap-2 text-[11px]">
+            <div class="bg-slate-950/70 border border-amber-500/30 rounded-lg p-2"><strong class="text-amber-300">1. To-Do (Unplanned)</strong><br>Capture offline (0 credits). Complex tickets need Stage A <code>/backlog-plan</code> on Argon/Opus.</div>
+            <div class="bg-slate-950/70 border border-purple-500/40 rounded-lg p-2"><strong class="text-purple-300">2. Ready (Planned)</strong><br>Blueprint locked! <strong>Switch model DOWN</strong> to Neon/Sonnet/Flash before starting (saves 55%–80%).</div>
+            <div class="bg-slate-950/70 border border-blue-500/30 rounded-lg p-2"><strong class="text-blue-300">3. In Progress</strong><br>Execute atomic ticket via <code>/backlog-start</code> on workhorse model (≤ 6–8 turns).</div>
+            <div class="bg-slate-950/70 border border-emerald-500/30 rounded-lg p-2"><strong class="text-emerald-300">4. Done</strong><br>Verified &amp; closed. Run <code>/start</code> to reset active context delta to 0.0 KB!</div>
+          </div>
+        </div>
+
+        <div class="bg-slate-900/75 border border-slate-700/80 rounded-xl p-3.5 space-y-2">
+          <h3 class="text-xs font-bold text-white uppercase tracking-wider">⚖️ Complete Deployed AGY Model Matrix &amp; Dual Quota-Pool Balancing</h3>
+          <p class="text-slate-400">Google Gemini &amp; Google Orchestrators share <strong>Quota Pool 1</strong>, while Claude 5.5 &amp; GPT-OSS 120B share <strong>Quota Pool 2</strong> (independent 4h reset clocks). Switch across pools before hitting a limit!</p>
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-2.5 pt-1">
+            <div class="bg-slate-950/80 border border-sky-500/30 rounded-lg p-2.5 space-y-1.5">
+              <div class="font-bold text-sky-300">🔵 1. Google Gemini Models (Pool 1)</div>
+              <div><strong>Gemini 3.8 Flash (Low/Med/High)</strong> <span class="text-emerald-400">[1.0x]</span> — Micro-edits, CSS/copy, docs, test runs &amp; browser subagents.</div>
+              <div><strong>Gemini 4 Hydrogen (Low→XHigh)</strong> <span class="text-emerald-300">[1.3–2.0x]</span> — Agile Gemini 4 coding; <em>XHigh</em> for single-module deep math.</div>
+              <div><strong>Gemini 4 Neon (Low→XHigh)</strong> <span class="text-sky-300">[2.0–3.0x]</span> — <strong>Best daily Q/C ROI</strong> for 80% of tickets &amp; approved plans.</div>
+              <div><strong>Gemini 4 Carbon (Low/Med/High)</strong> <span class="text-amber-300">[3.5–4.5x]</span> — Deep multi-file systems, DB/OAuth adapters &amp; complex state.</div>
+              <div><strong>Gemini 4 Argon (Low/Med/High)</strong> <span class="text-rose-300">[5.0–7.0x]</span> — Frontier architect; reserve for 1–2 turn <code>/backlog-plan</code>, then switch down!</div>
+            </div>
+            <div class="bg-slate-950/80 border border-amber-500/30 rounded-lg p-2.5 space-y-1.5">
+              <div class="font-bold text-amber-300">🟠 2. External Partner Models (Pool 2)</div>
+              <div><strong>GPT-OSS 120B (Medium)</strong> <span class="text-emerald-300">[1.5x]</span> — Cost-effective open-weight offload for boilerplate, scaffolding &amp; second-opinion reviews.</div>
+              <div><strong>Claude Sonnet 5.5 (Low/Med/High)</strong> <span class="text-sky-300">[2.5–4.0x]</span> — Surgical React/TS/UI code &amp; refactoring (External twin of Gemini 4 Neon/Carbon).</div>
+              <div><strong>Claude Opus 5.5 (Low/Med/High)</strong> <span class="text-rose-300">[6.0–9.0x]</span> — Heavyweight frontier; use strictly for 1-turn <code>/backlog-plan</code> or stubborn P0 root-cause audits.</div>
+            </div>
+            <div class="bg-slate-950/80 border border-fuchsia-500/30 rounded-lg p-2.5 space-y-1.5">
+              <div class="font-bold text-fuchsia-300">🟣 3. Google Orchestrators (Pool 1 · Swarms)</div>
+              <div><strong>Orchestrator (Neon)</strong> <span class="text-amber-300">[3.0–4.5x]</span> — Coordinates 2–3 parallel swarm workers on atomic sub-tickets.</div>
+              <div><strong>Orchestrator (Carbon)</strong> <span class="text-amber-400">[4.5–6.5x]</span> — Multi-module feature pipelines &amp; cross-layer parallel refactors.</div>
+              <div><strong>Orchestrator (Argon)</strong> <span class="text-rose-400">[6.5–10x]</span> — Large multi-repo migrations. <strong>NEVER</strong> leave active for single-file tickets!</div>
+            </div>
+          </div>
+        </div>
+      \`;
+
+      modal.classList.remove('hidden');
+    }
+
+    function closeCreditAdvisor() {
+      const modal = document.getElementById('creditAdvisorModal');
+      if (modal) modal.classList.add('hidden');
+    }
+
+    let pendingDropContext = null;
+
+    function isClientTaskPlanningLocked(t) {
+      return Boolean(t && (t.planningLocked || (t.status === 'ready' && t.liveActivity === 'planning')));
+    }
+
+    function toggleTicketMultiSelect(taskId, event) {
+      if (event) event.stopPropagation();
+      if (!taskId) return;
+      const t = (rawData.tasks || []).find(item => item.id === taskId);
+      if (isClientTaskPlanningLocked(t)) {
+        showToast('🔒 [' + taskId + '] is currently being planned — locked until Implementation Plan is finalized.');
+        return;
+      }
+      if (selectedTicketIds.has(taskId)) selectedTicketIds.delete(taskId);
+      else selectedTicketIds.add(taskId);
+      renderBoard();
+    }
+
+    function toggleSelectColumn(colKey, event) {
+      if (event) event.stopPropagation();
+      const q = (document.getElementById('searchInput') ? document.getElementById('searchInput').value : '').toLowerCase();
+      const colTasks = (rawData.tasks || []).filter(t => {
+        if (t.status !== colKey) return false;
+        if (isClientTaskPlanningLocked(t)) return false;
+        if (!isClientTaskInActiveBranch(t)) return false;
+        return !q || t.title.toLowerCase().includes(q) || t.id.toLowerCase().includes(q) || (t.description && t.description.toLowerCase().includes(q));
+      });
+      if (colTasks.length === 0) return;
+      const allSelected = colTasks.every(t => selectedTicketIds.has(t.id));
+      for (const t of colTasks) {
+        if (allSelected) selectedTicketIds.delete(t.id);
+        else selectedTicketIds.add(t.id);
+      }
+      renderBoard();
+    }
+
+    function clearTicketMultiSelect(event) {
+      if (event) event.stopPropagation();
+      selectedTicketIds.clear();
+      renderBoard();
+    }
+
+    function updateMultiSelectBar() {
+      const validIds = [];
+      for (const id of Array.from(selectedTicketIds)) {
+        const t = (rawData.tasks || []).find(item => item.id === id);
+        if (t && (t.status === 'todo' || t.status === 'ready') && !isClientTaskPlanningLocked(t)) {
+          validIds.push(id);
+        } else {
+          selectedTicketIds.delete(id);
+        }
+      }
+      const bar = document.getElementById('multiSelectActionBar');
+      const countBadge = document.getElementById('multiSelectCountBadge');
+      const previewEl = document.getElementById('multiSelectIdsPreview');
+      const planCountEl = document.getElementById('batchPlanCount');
+      const codeCountEl = document.getElementById('batchCodeCount');
+      if (bar) bar.classList.toggle('hidden', validIds.length === 0);
+      if (countBadge) countBadge.textContent = validIds.length + ' SELECTED';
+      if (previewEl) previewEl.textContent = validIds.join(', ');
+      if (planCountEl) planCountEl.textContent = String(validIds.length);
+      if (codeCountEl) codeCountEl.textContent = String(validIds.length);
+
+      ['todo', 'ready'].forEach(colKey => {
+        const btn = document.getElementById('select-all-' + colKey);
+        if (!btn) return;
+        const colTasks = (rawData.tasks || []).filter(t => t.status === colKey && !isClientTaskPlanningLocked(t) && isClientTaskInActiveBranch(t));
+        const allSel = colTasks.length > 0 && colTasks.every(t => selectedTicketIds.has(t.id));
+        btn.textContent = allSel ? '☑ None' : '☑ All';
+        btn.className = allSel
+          ? 'text-[11px] bg-[var(--primary,#3b82f6)] text-[var(--primary-foreground,#ffffff)] border border-[var(--primary,#3b82f6)] px-2 py-0.5 rounded font-semibold transition cursor-pointer'
+          : 'text-[11px] bg-[var(--background,#0f172a)]/80 hover:bg-[var(--card,#1e293b)] text-[var(--muted-foreground,#94a3b8)] hover:text-[var(--foreground,#f8fafc)] border border-[var(--border,#334155)] px-2 py-0.5 rounded font-medium transition cursor-pointer';
+      });
+    }
+
+    function openBatchModelSelector(mode, event) {
+      if (event) event.stopPropagation();
+      const ids = Array.from(selectedTicketIds).filter(id => {
+        const t = (rawData.tasks || []).find(item => item.id === id);
+        return t && (t.status === 'todo' || t.status === 'ready');
+      });
+      if (ids.length === 0) {
+        showToast('⚠️ Select one or more tickets in TO DO or READY first');
+        return;
+      }
+      openModelSelectorModal(ids, mode, event, null);
+    }
+
+    function getModelOptionsForTicket(taskOrTasks, mode) {
+      const tasks = Array.isArray(taskOrTasks) ? taskOrTasks.filter(Boolean) : (taskOrTasks ? [taskOrTasks] : []);
+      const isBatch = tasks.length >= 2;
+      const effortInfo = getRecommendedExecutionEffort(tasks);
+      const isHigh = effortInfo.level === 'high';
+      const isMicro = effortInfo.level === 'low';
+      const capLabel = effortInfo.level.charAt(0).toUpperCase() + effortInfo.level.slice(1);
+      const codeEffort = effortInfo.level;
+
+      if (mode === 'plan') {
+        const basePlanOptions = [
+          {
+            name: 'Gemini 4 Argon (High)',
+            modelId: 'gemini-4-argon-high',
+            effort: 'high',
+            pool: '🔵 Google Quota Pool 1',
+            burn: '5.0x–7.0x',
+            recommended: !isBatch && isHigh,
+            why: 'Frontier architectural synthesis — ideal for multi-file features, cross-layer schemas, and P0 root-cause planning (1–2 turns, then switch down for CODE).'
+          },
+          {
+            name: 'Gemini 4 Carbon (High)',
+            modelId: 'gemini-4-carbon-high',
+            effort: 'high',
+            pool: '🔵 Google Quota Pool 1',
+            burn: '3.5x–4.5x',
+            recommended: !isBatch && !isHigh && !isMicro,
+            why: 'Best Quality-to-Credit balance for planning 2–3 file backend, OAuth, database, or state-machine tickets (~35% cheaper than Argon).'
+          },
+          {
+            name: 'Claude Opus 5.5 (High)',
+            modelId: 'claude-opus-5-5-high',
+            effort: 'high',
+            pool: '🟠 External Quota Pool 2 (Separate Reset Clock)',
+            burn: '6.0x–9.0x',
+            recommended: false,
+            why: 'External frontier architect — pick when preserving Google quota or for adversarial security & P0 design reviews.'
+          },
+          {
+            name: 'Gemini 4 Neon (Medium)',
+            modelId: 'gemini-4-neon-medium',
+            effort: 'medium',
+            pool: '🔵 Google Quota Pool 1',
+            burn: '2.0x–3.0x',
+            recommended: !isBatch && isMicro,
+            why: 'Fast, low-burn planning for 1–2 file UI/feature tickets where heavyweight Argon/Opus reasoning is unnecessary.'
+          }
+        ];
+
+        const orchestratorPlanOptions = [
+          {
+            name: 'Google Orchestrator (Carbon · High)',
+            modelId: 'orchestrator-carbon-high',
+            effort: 'high',
+            isOrchestrator: true,
+            pool: '🎛️ Google Orchestrator Pool · Simultaneous Parallel Swarm',
+            burn: '5.5x–8.0x (Parallel Batch)',
+            recommended: isBatch,
+            why: isBatch
+              ? ('Explore & plan all ' + tasks.length + ' selected tickets simultaneously in parallel sub-agents into READY.')
+              : 'Spawn parallel research sub-agents when this ticket spans multiple repos or decoupled layers.'
+          },
+          {
+            name: 'Google Orchestrator (Argon · High)',
+            modelId: 'orchestrator-argon-high',
+            effort: 'high',
+            isOrchestrator: true,
+            pool: '🎛️ Google Orchestrator Pool · Frontier Parallel Swarm',
+            burn: '8.0x–12.0x (Parallel Batch)',
+            recommended: false,
+            why: 'Maximum-depth simultaneous planning across multiple complex tickets or cross-service refactors.'
+          }
+        ];
+
+        return isBatch ? [...orchestratorPlanOptions, ...basePlanOptions] : [...basePlanOptions, orchestratorPlanOptions[0]];
+      }
+
+      const orchestratorCodeOptions = [
+        {
+          name: 'Google Orchestrator (Carbon · High)',
+          modelId: 'orchestrator-carbon-high',
+          effort: 'high',
+          isOrchestrator: true,
+          pool: '🎛️ Google Orchestrator Pool · Simultaneous Multi-Agent Swarm',
+          burn: '6.0x–9.0x (Simultaneous N-Ticket Execution)',
+          recommended: isBatch && isHigh,
+          why: isBatch
+            ? ('Execute all ' + tasks.length + ' selected tickets simultaneously with High Effort coordination and shared test verification.')
+            : 'Parallel sub-agent swarm execution if you want multiple sub-modules coded simultaneously.'
+        },
+        {
+          name: 'Google Orchestrator (Neon · High)',
+          modelId: 'orchestrator-neon-high',
+          effort: 'high',
+          isOrchestrator: true,
+          pool: '🎛️ Google Orchestrator Pool · Fast Parallel Swarm',
+          burn: '4.0x–6.0x (Fast Simultaneous Swarm)',
+          recommended: isBatch && !isHigh,
+          why: 'High-throughput simultaneous execution across multiple independent tickets at lower credit burn (~35% cheaper than Orchestrator Carbon).'
+        },
+        {
+          name: 'Google Orchestrator (Argon · High)',
+          modelId: 'orchestrator-argon-high',
+          effort: 'high',
+          isOrchestrator: true,
+          pool: '🎛️ Google Orchestrator Pool · Frontier Parallel Swarm',
+          burn: '9.0x–14.0x (Frontier Simultaneous Swarm)',
+          recommended: false,
+          why: 'Frontier parallel Orchestrator swarm for deep cross-system migrations and P0 architecture.'
+        }
+      ];
+
+      const workhorseCodeOptions = [
+        {
+          name: isHigh ? 'Gemini 4 Carbon (High)' : 'Gemini 4 Neon (' + capLabel + ')',
+          modelId: isHigh ? 'gemini-4-carbon-high' : ('gemini-4-neon-' + codeEffort),
+          effort: codeEffort,
+          pool: '🔵 Google Quota Pool 1',
+          burn: isHigh ? '3.5x–4.5x (/effort high)' : '2.0x–3.0x (Saves ~65% vs Argon)',
+          recommended: !isBatch && isHigh,
+          why: isHigh
+            ? 'High-Effort execution workhorse recommended for this ticket — thorough root-cause rigor without Argon frontier surcharge.'
+            : 'Premier Stage B daily workhorse for coding tickets cleanly according to implementation_plan.md.'
+        },
+        {
+          name: 'Gemini 4 Neon (' + (isHigh ? 'High' : capLabel) + ')',
+          modelId: 'gemini-4-neon-' + (isHigh ? 'high' : codeEffort),
+          effort: isHigh ? 'high' : codeEffort,
+          pool: '🔵 Google Quota Pool 1',
+          burn: '2.0x–3.0x (Saves ~65% vs Argon)',
+          recommended: !isBatch && !isHigh && !isMicro,
+          why: 'Fast, high-Q/C Google implementation workhorse — keeps throughput crisp on UI, CLI, and full-stack modules.'
+        },
+        {
+          name: 'Claude Sonnet 5.5 (' + (isHigh ? 'High' : 'Medium') + ')',
+          modelId: 'claude-sonnet-5-5-' + (isHigh ? 'high' : 'medium'),
+          effort: isHigh ? 'high' : 'medium',
+          pool: '🟠 External Quota Pool 2 (Separate Reset Clock)',
+          burn: '2.5x–4.0x (Saves ~60% vs Opus)',
+          recommended: false,
+          why: 'Surgical TypeScript/React/UI component coding and multi-file refactoring on the independent External quota pool.'
+        },
+        {
+          name: 'Gemini 3.8 Flash (' + (isMicro ? 'Low' : 'Medium') + ')',
+          modelId: 'gemini-3.8-flash-' + (isMicro ? 'low' : 'medium'),
+          effort: isMicro ? 'low' : 'medium',
+          pool: '🔵 Google Quota Pool 1',
+          burn: '1.0x (Lowest Burn · Saves ~80%)',
+          recommended: !isBatch && isMicro,
+          why: 'Ultra-fast, lowest credit burn — ideal for 1–2 file UI tweaks, CSS, copy, docs, or straightforward CRUD tickets.'
+        }
+      ];
+
+      return isBatch
+        ? [...orchestratorCodeOptions, ...workhorseCodeOptions.slice(0, 2)]
+        : [...workhorseCodeOptions, orchestratorCodeOptions[0]];
+    }
+
+    function openModelSelectorModal(taskIdOrIds, mode, ev, dropCtx = null) {
+      if (ev) ev.stopPropagation();
+      const rawIds = Array.isArray(taskIdOrIds)
+        ? taskIdOrIds
+        : String(taskIdOrIds || '').split(/[\\s,]+/).filter(Boolean);
+      const tasks = rawIds.map(id => (rawData.tasks || []).find(t => t.id === id)).filter(Boolean);
+      if (tasks.length === 0) return;
+      const lockedTask = tasks.find(t => isClientTaskPlanningLocked(t));
+      if (lockedTask) {
+        if (dropCtx) renderBoard();
+        pendingDropContext = null;
+        showToast('🔒 [' + lockedTask.id + '] is currently being planned in READY — locked until Implementation Plan is finalized.');
+        return;
+      }
+      const blockedTask = tasks.find(t => t.status === 'done' || t.status === 'in_progress' || t.status === 'testing');
+      if (blockedTask) {
+        if (dropCtx) renderBoard();
+        pendingDropContext = null;
+        showToast('↩️ Move [' + blockedTask.id + '] back to TO DO first before planning or coding (BUG-115).');
+        return;
+      }
+      const isBatch = tasks.length > 1;
+      const idsJoined = tasks.map(t => t.id).join(', ');
+      const idsCsv = tasks.map(t => t.id).join(',');
+      const effortInfo = getRecommendedExecutionEffort(tasks);
+      pendingDropContext = dropCtx;
+
+      const modal = document.getElementById('modelSelectorModal');
+      const badge = document.getElementById('modelModalModeBadge');
+      const taskIdEl = document.getElementById('modelModalTaskId');
+      const effortBadgeEl = document.getElementById('modelModalEffortBadge');
+      const titleEl = document.getElementById('modelModalTitle');
+      const subEl = document.getElementById('modelModalSubtitle');
+      const bodyEl = document.getElementById('modelSelectorBody');
+      if (!modal || !bodyEl) return;
+
+      const isPlan = mode === 'plan';
+      const fromDrag = Boolean(dropCtx);
+      badge.textContent = isBatch
+        ? (isPlan
+            ? ('🎛️ BATCH PLAN (' + tasks.length + ' TICKETS) → ORCHESTRATOR / MODEL SELECT')
+            : ('🎛️ BATCH CODE (' + tasks.length + ' TICKETS) → SIMULTANEOUS ORCHESTRATOR SELECT'))
+        : (isPlan
+            ? (fromDrag ? '📐 DRAGGED TO READY → SELECT PLANNING MODEL' : '📐 PLAN NOW → SELECT AGY PLANNING MODEL')
+            : (fromDrag ? '💻 DRAGGED TO IN PROGRESS → SELECT CODING MODEL' : '💻 CODE NOW → SELECT STAGE B CODING MODEL'));
+      badge.className = isBatch
+        ? 'badge bg-indigo-500/20 text-indigo-200 border border-indigo-400/50 rounded px-2 py-0.5 text-xs font-bold'
+        : (isPlan
+            ? 'badge bg-purple-500/20 text-purple-300 border border-purple-500/40 rounded px-2 py-0.5 text-xs font-bold'
+            : 'badge bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 rounded px-2 py-0.5 text-xs font-bold');
+
+      taskIdEl.textContent = isBatch
+        ? (tasks.length + ' Selected: [' + idsJoined + ']')
+        : ('[' + tasks[0].id + '] · ' + (tasks[0].priority || 'medium').toUpperCase());
+
+      if (effortBadgeEl) {
+        effortBadgeEl.textContent = '🔥 Suggested Execution Effort: ' + effortInfo.label + ' (' + effortInfo.flag + ')';
+        effortBadgeEl.className = 'badge border rounded px-2 py-0.5 text-xs ' + effortInfo.badgeClass;
+        effortBadgeEl.classList.remove('hidden');
+      }
+
+      titleEl.textContent = isBatch
+        ? ((isPlan ? 'Plan ' : 'Code ') + tasks.length + ' Selected Tickets Simultaneously (Choose Google Orchestrator or Stage Model)')
+        : (isPlan
+            ? ('Plan [' + tasks[0].id + ']: ' + tasks[0].title + ' (Moves Ticket to READY)')
+            : ('Code [' + tasks[0].id + ']: ' + tasks[0].title + ' (Moves Ticket to IN PROGRESS)'));
+      subEl.textContent = isBatch
+        ? ('Selected: ' + idsJoined + '. Pick a Google Orchestrator below for simultaneous multi-agent swarm execution (' + effortInfo.flag + ').')
+        : (isPlan
+            ? ('Select the best AGY model to plan this ticket (' + effortInfo.flag + '). Moves ticket to READY and copies /backlog-plan.')
+            : ('Select your Stage B coding model or Orchestrator (' + effortInfo.flag + '). Moves ticket to IN PROGRESS and copies /backlog-start.'));
+
+      const options = getModelOptionsForTicket(tasks, isPlan ? 'plan' : 'code');
+      const safeCsv = escapeAttr(idsCsv);
+
+      const effortBannerHtml = \`
+        <div class="border rounded-xl p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs \${effortInfo.boxClass}">
+          <div><strong>🔥 Suggested Execution Effort: \${effortInfo.label}</strong> <code class="font-mono px-1.5 py-0.5 rounded bg-black/30">\${effortInfo.flag}</code></div>
+          <span class="text-[11px] opacity-90">\${escapeHtml(effortInfo.reason)}</span>
+        </div>
+      \`;
+
+      bodyEl.innerHTML = effortBannerHtml + options.map(opt => {
+        const borderCls = opt.isOrchestrator
+          ? (opt.recommended ? 'border-indigo-400 bg-indigo-950/45 ring-1 ring-indigo-400/40' : 'border-indigo-500/40 bg-indigo-950/20 hover:border-indigo-400')
+          : (opt.recommended
+              ? (isPlan ? 'border-purple-400 bg-purple-950/35 ring-1 ring-purple-400/30' : 'border-emerald-400 bg-emerald-950/35 ring-1 ring-emerald-400/30')
+              : 'border-[var(--border,#334155)] bg-[var(--background,#0f172a)]/80 hover:border-slate-500');
+        const btnCls = opt.isOrchestrator
+          ? 'bg-indigo-600 hover:bg-indigo-500 text-white'
+          : (isPlan ? 'bg-purple-600 hover:bg-purple-500 text-white' : 'bg-emerald-600 hover:bg-emerald-500 text-white');
+        const actionLabel = opt.isOrchestrator
+          ? (isPlan ? '🎛️ Launch Orchestrator Plan' : '🎛️ Launch Simultaneous Orchestrator')
+          : (isPlan ? '📐 PLAN NOW → Move to READY' : '💻 CODE NOW → Move to IN PROGRESS');
+        return \`
+          <div onclick="confirmModelAndRun('\${safeCsv}', '\${isPlan ? 'plan' : 'code'}', '\${escapeAttr(opt.name)}', '\${escapeAttr(opt.modelId)}', '\${escapeAttr(opt.effort)}')" class="border \${borderCls} rounded-xl p-3 transition cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div class="space-y-1 flex-1">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class="font-bold text-[var(--foreground,#ffffff)] text-xs">\${escapeHtml(opt.name)}</span>
+                \${opt.isOrchestrator ? '<span class="badge bg-indigo-500/25 text-indigo-200 border border-indigo-400/50 rounded px-1.5 py-0.5 text-[10px]">🎛️ GOOGLE ORCHESTRATOR</span>' : ''}
+                \${opt.recommended ? '<span class="badge bg-amber-500/20 text-amber-300 border border-amber-500/40 rounded px-1.5 py-0.5 text-[10px]">🏆 RECOMMENDED</span>' : ''}
+                <span class="text-[11px] font-mono bg-[var(--card,#1e293b)] text-[var(--foreground,#e2e8f0)] border border-[var(--border,#334155)] px-1.5 py-0.5 rounded">\${escapeHtml(opt.burn)}</span>
+                <span class="text-[11px] text-[var(--muted-foreground,#94a3b8)]">\${escapeHtml(opt.pool)}</span>
+              </div>
+              <p class="text-[var(--muted-foreground,#cbd5e1)] text-xs leading-relaxed">\${escapeHtml(opt.why)}</p>
+            </div>
+            <button class="\${btnCls} text-xs font-semibold px-3 py-2 rounded-lg shadow transition whitespace-nowrap cursor-pointer shrink-0">
+              \${actionLabel}
+            </button>
+          </div>
+        \`;
+      }).join('');
+
+      modal.classList.remove('hidden');
+    }
+
+    function closeModelSelectorModal(cancelled = false) {
+      const modal = document.getElementById('modelSelectorModal');
+      if (modal) modal.classList.add('hidden');
+      if (cancelled && pendingDropContext) {
+        pendingDropContext = null;
+        renderBoard();
+        showToast('↩️ Model selection cancelled — ticket kept in original column.');
+      }
+      pendingDropContext = null;
+    }
+
+    async function confirmModelAndRun(taskIdsCsv, mode, modelNameAttr, modelId, effortTier) {
+      const ids = String(taskIdsCsv || '').split(/[\\s,]+/).filter(Boolean);
+      const tasks = ids.map(id => (rawData.tasks || []).find(t => t.id === id)).filter(Boolean);
+      if (tasks.length === 0) return;
+      const isBatch = tasks.length > 1;
+      const dropCtx = pendingDropContext;
+      pendingDropContext = null;
+      closeModelSelectorModal(false);
+
+      const isPlan = mode === 'plan';
+      const targetColKey = isPlan ? 'ready' : 'in_progress';
+      materializeColumnVisualOrder(targetColKey);
+
+      const nowIso = new Date().toISOString();
+      const prevStates = tasks.map(t => ({
+        task: t,
+        status: t.status,
+        liveActivity: t.liveActivity,
+        planningLocked: t.planningLocked,
+        planningStartedAt: t.planningStartedAt,
+        plannedAt: t.plannedAt,
+        startedAt: t.startedAt
+      }));
+      for (const task of tasks) {
+        task.status = isPlan ? 'ready' : 'in_progress';
+        if (isPlan) {
+          task.liveActivity = 'planning';
+          task.planningLocked = true;
+          task.planningStartedAt = nowIso;
+          delete task.plannedAt;
+        } else {
+          task.liveActivity = 'coding';
+          delete task.planningLocked;
+          if (!task.startedAt) task.startedAt = nowIso;
+        }
+      }
+
+      if (!isBatch && dropCtx && dropCtx.targetTaskId && dropCtx.targetTaskId !== tasks[0].id) {
+        const task = tasks[0];
+        rawData.tasks = rawData.tasks.filter(t => t.id !== task.id);
+        const targetIdx = rawData.tasks.findIndex(t => t.id === dropCtx.targetTaskId);
+        const insertIdx = dropCtx.insertBefore ? targetIdx : targetIdx + 1;
+        rawData.tasks.splice(Math.max(0, insertIdx), 0, task);
+      } else if (!isBatch && dropCtx) {
+        const task = tasks[0];
+        rawData.tasks = rawData.tasks.filter(t => t.id !== task.id);
+        rawData.tasks.push(task);
+      }
+
+      if (isBatch) selectedTicketIds.clear();
+      const idListStr = tasks.map(t => t.id).join(', ');
+      const cmd = isPlan
+        ? ('/effort ' + effortTier + ' /backlog-plan ' + idListStr + ' --model ' + modelId)
+        : ('/effort ' + effortTier + ' /backlog-start ' + idListStr + ' --model ' + modelId);
+
+      renderBoard();
+      copyTextToClipboard(cmd, true, tasks[0].id);
+      tryNativeHostSendMessage(cmd);
+
+      const bridgeRes = isPlan
+        ? await callLocalBridge('/api/plan', {
+            repoRoot: rawData.repoRoot,
+            id: tasks[0].id,
+            ids: tasks.map(t => t.id),
+            prompt: cmd
+          })
+        : await callLocalBridge('/api/kickoff', {
+            repoRoot: rawData.repoRoot,
+            id: tasks[0].id,
+            ids: tasks.map(t => t.id),
+            prompt: cmd
+          });
+
+      const didRevert = Boolean(bridgeRes && (bridgeRes.revertedLock || bridgeRes.revertedStatus));
+      if (didRevert) {
+        for (const p of prevStates) {
+          p.task.status = p.status;
+          if (p.liveActivity !== undefined) p.task.liveActivity = p.liveActivity; else delete p.task.liveActivity;
+          if (p.planningLocked !== undefined) p.task.planningLocked = p.planningLocked; else delete p.task.planningLocked;
+          if (p.planningStartedAt !== undefined) p.task.planningStartedAt = p.planningStartedAt; else delete p.task.planningStartedAt;
+          if (p.plannedAt !== undefined) p.task.plannedAt = p.plannedAt; else delete p.task.plannedAt;
+          if (p.startedAt !== undefined) p.task.startedAt = p.startedAt; else delete p.task.startedAt;
+        }
+        renderBoard();
+      } else if (dropCtx) {
+        await callLocalBridge('/api/reorder', {
+          repoRoot: rawData.repoRoot,
+          orderedIds: rawData.tasks.map(t => t.id),
+          columnSorts
+        });
+      }
+
+      const titleEl = document.getElementById('kickoffBannerTitle');
+      if (bridgeRes && bridgeRes.dispatched) {
+        const via = bridgeRes.method === 'conversation_service' ? 'Antigravity Conversation' : 'Prompt Window';
+        if (titleEl) {
+          titleEl.textContent = (isPlan ? '📐 Auto-executed in ' + via + ': ' : '💻 Auto-executed in ' + via + ': ') + cmd;
+        }
+        showToast('🚀 Executed in ' + via + ': "' + cmd + '"');
+      } else if (didRevert) {
+        if (titleEl) {
+          titleEl.textContent = '⚠️ Copied "' + cmd + '" — Kept [' + idListStr + '] unlocked (paste ⌘V + Enter in Chat to start)';
+        }
+        showToast('⚠️ Prompt copied ("' + cmd + '") — kept [' + idListStr + '] unlocked since auto-dispatch could not submit. Press ⌘V + Enter in Chat!');
+      } else if (bridgeRes && bridgeRes.needsAccessibility) {
+        if (titleEl) {
+          titleEl.textContent = '⚠️ Copied "' + cmd + '" — Enable Accessibility (System Settings → Privacy & Security → Accessibility → Antigravity) for auto-submit, or press ⌘V + Enter!';
+        }
+        showToast('⚠️ Copied "' + cmd + '" — grant macOS Accessibility to Antigravity or press ⌘V + Enter in Chat.');
+      } else {
+        if (titleEl) {
+          titleEl.textContent = isBatch
+            ? ((isPlan ? '🎛️ Batch Planned ' : '🎛️ Simultaneous Orchestrator Execution ') + '[' + idListStr + '] · Model: ' + modelId + ' — Press ⌘V + Enter in Chat!')
+            : (isPlan
+                ? ('📐 Locked [' + tasks[0].id + '] in READY · Selected Model: ' + modelId + ' — Press ⌘V + Enter in Chat!')
+                : ('💻 Moved [' + tasks[0].id + '] to IN PROGRESS · Selected Model: ' + modelId + ' — Press ⌘V + Enter in Chat!'));
+        }
+        showToast((isPlan ? '📐 Locked [' + idListStr + '] in READY! ' : (isBatch ? '🎛️ ' : '💻 ') + '[' + idListStr + '] moved to IN PROGRESS! ') + 'Copied "' + cmd + '" — press ⌘V + Enter in Chat.');
+      }
+    }
+
+    function tryNativeHostSendMessage(prompt) {
+      try {
+        if (window.parent && window.parent !== window && typeof window.parent.postMessage === 'function') {
+          window.parent.postMessage({
+            jsonrpc: '2.0',
+            id: 'agmb-' + Date.now(),
+            method: 'ui/message',
+            params: { role: 'user', content: [{ type: 'text', text: String(prompt || '') }] }
+          }, '*');
+        }
+      } catch {}
+    }
+
+    async function unlockPlanningTicket(taskId, event) {
+      if (event) event.stopPropagation();
+      const task = (rawData.tasks || []).find(t => t.id === taskId);
+      if (!task) return;
+      task.status = 'todo';
+      delete task.planningLocked;
+      delete task.liveActivity;
+      renderBoard();
+      const bridgeRes = await callLocalBridge('/api/unlock-plan', {
+        repoRoot: rawData.repoRoot,
+        id: taskId
+      });
+      if (bridgeRes && bridgeRes.ok) {
+        showToast('🔓 Unlocked [' + taskId + '] & moved back to TO DO (0 turns run).');
+      } else {
+        showToast('🔓 Moved [' + taskId + '] back to TO DO locally.');
+      }
+    }
+
     async function kickoffTask(id) {
-      const prompt = '/backlog-start ' + id;
       const task = rawData.tasks.find(t => t.id === id);
-      if (task && task.status === 'todo') {
+      if (isClientTaskPlanningLocked(task)) {
+        showToast('🔒 [' + id + '] is currently being planned in READY — wait until Implementation Plan is finalized.');
+        return;
+      }
+      if (task && (task.status === 'done' || task.status === 'in_progress' || task.status === 'testing')) {
+        showToast('↩️ Move [' + id + '] back to TO DO first before coding (BUG-115).');
+        return;
+      }
+      const wasReady = task && task.status === 'ready';
+      const adv = computeTicketCreditAdvice(task);
+      const prompt = adv.effortPrefix + ' /backlog-start ' + id;
+      if (task && (task.status === 'todo' || task.status === 'ready')) {
         task.status = 'in_progress';
+        task.liveActivity = 'coding';
+        delete task.planningLocked;
         renderBoard();
       }
 
       // Immediately copy & highlight synchronously inside click handler
       copyTextToClipboard(prompt, true, id);
+      tryNativeHostSendMessage(prompt);
 
       const attachCount = (task && Array.isArray(task.attachments)) ? task.attachments.length : 0;
       const attachSuffix = attachCount > 0 ? ' (📎 ' + attachCount + ' attachment' + (attachCount > 1 ? 's' : '') + ' auto-unpacked)' : '';
 
       const titleEl = document.getElementById('kickoffBannerTitle');
       if (titleEl && task) {
-        titleEl.textContent = '🚀 Ready to Kick Off [' + task.id + ']: ' + task.title + attachSuffix;
+        titleEl.textContent = wasReady
+          ? ('🎯 READY Ticket [' + task.id + '] → Switch Model DOWN to ' + adv.stageBGoogle + attachSuffix)
+          : ('🚀 Ready to Kick Off [' + task.id + '] · Optimal Model: ' + adv.stageBGoogle + attachSuffix);
       }
 
-      // Also invoke local native bridge (runs OS pbcopy + persists in_progress + unpacks .zip attachments)
+      // Also invoke local native bridge (runs OS clipboard/auto-submit + persists in_progress + unpacks .zip attachments)
       const bridgeRes = await callLocalBridge('/api/kickoff', {
         repoRoot: rawData.repoRoot,
         id: id,
         prompt: prompt
       });
 
-      if (bridgeRes && bridgeRes.ok) {
-        showToast('🚀 Copied "' + prompt + '" & marked ' + id + ' IN_PROGRESS' + attachSuffix + '! Paste (⌘V) in chat.');
+      if (bridgeRes && bridgeRes.dispatched) {
+        if (titleEl) titleEl.textContent = '💻 Auto-executed in Prompt Window: ' + prompt + attachSuffix;
+        showToast('🚀 Executed "' + prompt + '" in Prompt Window & marked ' + id + ' IN_PROGRESS!');
+      } else if (bridgeRes && bridgeRes.needsAccessibility) {
+        showToast('⚠️ Copied "' + prompt + '" — grant macOS Accessibility to Antigravity for auto-submit or press ⌘V + Enter!');
+      } else if (bridgeRes && bridgeRes.ok) {
+        showToast((wasReady ? '🎯 READY → Switch model DOWN to ' + adv.stageBGoogle + '! ' : '🚀 ') + 'Copied "' + prompt + '" & marked ' + id + ' IN_PROGRESS!');
       } else {
-        showToast('📋 Ready: "' + prompt + '" copied & selected in top bar — press ⌘V in Antigravity chat!');
+        showToast('📋 Ready: "' + prompt + '" copied — Best Model: ' + adv.stageBGoogle);
       }
     }
 
     async function planTask(id) {
-      const prompt = id ? ('/backlog-plan ' + id) : '/backlog-plan';
       const task = id ? rawData.tasks.find(t => t.id === id) : null;
+      if (task && (task.status === 'done' || task.status === 'in_progress' || task.status === 'testing')) {
+        showToast('↩️ Move [' + id + '] back to TO DO first before re-planning (BUG-115).');
+        return;
+      }
+      const adv = computeTicketCreditAdvice(task);
+      const prompt = id ? ('/effort high /backlog-plan ' + id) : '/effort high /backlog-plan';
+
+      const prevPlanState = task ? {
+        status: task.status,
+        liveActivity: task.liveActivity,
+        planningLocked: task.planningLocked,
+        planningStartedAt: task.planningStartedAt,
+        plannedAt: task.plannedAt
+      } : null;
+      if (task && (task.status === 'todo' || task.status === 'ready')) {
+        task.status = 'ready';
+        task.liveActivity = 'planning';
+        task.planningLocked = true;
+        task.planningStartedAt = new Date().toISOString();
+        delete task.plannedAt;
+        renderBoard();
+      }
 
       copyTextToClipboard(prompt, true, id || '');
+      tryNativeHostSendMessage(prompt);
 
       const titleEl = document.getElementById('kickoffBannerTitle');
       if (titleEl) {
         titleEl.textContent = task
-          ? ('📐 Planning Mode Ready for [' + task.id + ']: ' + task.title + ' (task.md & implementation_plan.md synced)')
+          ? ('📐 Planned [' + task.id + '] → Locked in READY · Plan on: ' + adv.stageA)
           : '📐 Planning Mode Ready (task.md, implementation_plan.md & walkthrough.md synced)';
       }
 
@@ -2013,10 +4836,28 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
         prompt: prompt
       });
 
-      if (bridgeRes && bridgeRes.ok) {
-        showToast('📐 Synced implementation_plan.md & task.md' + (id ? ' for [' + id + ']' : '') + ' & copied "' + prompt + '"! Paste (⌘V) in chat.');
+      if (bridgeRes && bridgeRes.revertedLock && task && prevPlanState) {
+        task.status = prevPlanState.status;
+        if (prevPlanState.liveActivity !== undefined) task.liveActivity = prevPlanState.liveActivity; else delete task.liveActivity;
+        if (prevPlanState.planningLocked !== undefined) task.planningLocked = prevPlanState.planningLocked; else delete task.planningLocked;
+        if (prevPlanState.planningStartedAt !== undefined) task.planningStartedAt = prevPlanState.planningStartedAt; else delete task.planningStartedAt;
+        if (prevPlanState.plannedAt !== undefined) task.plannedAt = prevPlanState.plannedAt; else delete task.plannedAt;
+        renderBoard();
+      }
+
+      if (bridgeRes && bridgeRes.dispatched) {
+        const via = bridgeRes.method === 'conversation_service' ? 'Antigravity Conversation' : 'Prompt Window';
+        if (titleEl) titleEl.textContent = '📐 Auto-executed in ' + via + ': ' + prompt;
+        showToast('🚀 Executed "' + prompt + '" in ' + via + ' & locked [' + (id || 'plan') + '] in READY!');
+      } else if (bridgeRes && bridgeRes.revertedLock) {
+        if (titleEl) titleEl.textContent = '⚠️ Copied "' + prompt + '" — Kept [' + (id || 'plan') + '] unlocked (paste ⌘V + Enter in Chat)';
+        showToast('⚠️ Copied "' + prompt + '" — kept [' + (id || 'plan') + '] unlocked since auto-dispatch did not execute. Press ⌘V + Enter in Chat!');
+      } else if (bridgeRes && bridgeRes.needsAccessibility) {
+        showToast('⚠️ Copied "' + prompt + '" — grant macOS Accessibility to Antigravity for auto-submit or press ⌘V + Enter!');
+      } else if (bridgeRes && bridgeRes.ok) {
+        showToast('📐 Locked [' + (id || 'plan') + '] in READY & copied "' + prompt + '"! Plan on Argon/Opus, then switch down to Neon/Sonnet.');
       } else {
-        showToast('📐 Copied "' + prompt + '" — press ⌘V in Antigravity chat (or run in Planning Mode)!');
+        showToast('📐 Copied "' + prompt + '" — press ⌘V in Antigravity chat!');
       }
     }
 
@@ -2029,6 +4870,10 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
     async function updateTaskStatus(id, newStatus) {
       const task = rawData.tasks.find(t => t.id === id);
       if (task) {
+        if (isClientTaskPlanningLocked(task)) {
+          showToast('🔒 [' + id + '] is locked in READY while Implementation Plan is drafted.');
+          return;
+        }
         task.status = newStatus;
         renderBoard();
         const bridgeRes = await callLocalBridge('/api/status', {
@@ -2157,7 +5002,7 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
     }
 
     function updateSortButtonsUI() {
-      ['todo', 'in_progress', 'done'].forEach(col => {
+      ['todo', 'ready', 'in_progress', 'done'].forEach(col => {
         const btn = document.getElementById('sort-btn-' + col);
         if (!btn) return;
         const mode = columnSorts[col] || 'custom';
@@ -2169,7 +5014,7 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
         }
       });
 
-      const allSame = columnSorts.todo === columnSorts.in_progress && columnSorts.in_progress === columnSorts.done ? columnSorts.todo : '';
+      const allSame = columnSorts.todo === columnSorts.ready && columnSorts.ready === columnSorts.in_progress && columnSorts.in_progress === columnSorts.done ? columnSorts.todo : '';
       const gNew = document.getElementById('globalSortNewest');
       const gOld = document.getElementById('globalSortOldest');
       const gCus = document.getElementById('globalSortCustom');
@@ -2186,7 +5031,7 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
       columnSorts[col] = next;
       saveColumnSortsState();
       renderBoard();
-      const colTitle = col === 'todo' ? 'To-Do' : col === 'in_progress' ? 'In Progress' : 'Done';
+      const colTitle = col === 'todo' ? 'To-Do' : col === 'ready' ? 'Ready (Planned)' : col === 'in_progress' ? 'In Progress' : 'Done';
       showToast('⇅ Sorted ' + colTitle + ': ' + getSortLabel(next));
       await callLocalBridge('/api/reorder', {
         repoRoot: rawData.repoRoot,
@@ -2197,6 +5042,7 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
 
     async function setAllColumnsSort(mode) {
       columnSorts.todo = mode;
+      columnSorts.ready = mode;
       columnSorts.in_progress = mode;
       columnSorts.done = mode;
       saveColumnSortsState();
@@ -2212,6 +5058,7 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
     function getColumnKeyForTask(t) {
       if (t.status === 'done') return 'done';
       if (t.status === 'in_progress' || t.status === 'testing') return 'in_progress';
+      if (t.status === 'ready') return 'ready';
       return 'todo';
     }
 
@@ -2269,6 +5116,12 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
     }
 
     function handleDragStart(event, taskId) {
+      const dragTask = (rawData.tasks || []).find(t => t.id === taskId);
+      if (isClientTaskPlanningLocked(dragTask)) {
+        if (event && typeof event.preventDefault === 'function') event.preventDefault();
+        showToast('🔒 [' + taskId + '] is locked in READY while planning — cannot drag until finalized.');
+        return;
+      }
       draggedTaskId = taskId;
       if (event.dataTransfer) {
         event.dataTransfer.effectAllowed = 'move';
@@ -2320,6 +5173,10 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
       const sourceTask = rawData.tasks.find(t => t.id === sourceId);
       const targetTask = rawData.tasks.find(t => t.id === targetTaskId);
       if (!sourceTask || !targetTask) return;
+      if (isClientTaskPlanningLocked(sourceTask)) {
+        showToast('🔒 [' + sourceTask.id + '] is locked in READY while planning.');
+        return;
+      }
 
       const targetColKey = getColumnKeyForTask(targetTask);
       materializeColumnVisualOrder(targetColKey);
@@ -2331,11 +5188,35 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
       }
 
       const prevStatus = sourceTask.status;
-      if (targetColKey === 'done') sourceTask.status = 'done';
-      else if (targetColKey === 'in_progress') {
+      if ((prevStatus === 'in_progress' || prevStatus === 'testing' || prevStatus === 'done') && targetColKey === 'ready') {
+        showToast('↩️ Move [' + sourceId + '] back to TO DO first to re-plan it.');
+        return;
+      }
+      if (prevStatus === 'done' && targetColKey === 'in_progress') {
+        showToast('↩️ Move [' + sourceId + '] back to TO DO first to re-code it.');
+        return;
+      }
+      if (prevStatus === 'todo' && targetColKey === 'ready') {
+        openModelSelectorModal(sourceId, 'plan', null, { targetColKey: 'ready', targetTaskId, insertBefore });
+        return;
+      }
+      if ((prevStatus === 'ready' || prevStatus === 'todo') && targetColKey === 'in_progress') {
+        openModelSelectorModal(sourceId, 'code', null, { targetColKey: 'in_progress', targetTaskId, insertBefore });
+        return;
+      }
+      if (targetColKey === 'done') {
+        sourceTask.status = 'done';
+        delete sourceTask.liveActivity;
+        delete sourceTask.planningLocked;
+      } else if (targetColKey === 'in_progress') {
         if (sourceTask.status !== 'testing') sourceTask.status = 'in_progress';
+      } else if (targetColKey === 'ready') {
+        sourceTask.status = 'ready';
+        if (!sourceTask.plannedAt) sourceTask.plannedAt = new Date().toISOString();
       } else {
         sourceTask.status = 'todo';
+        delete sourceTask.liveActivity;
+        delete sourceTask.planningLocked;
       }
 
       rawData.tasks = rawData.tasks.filter(t => t.id !== sourceId);
@@ -2371,20 +5252,48 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
 
       const sourceTask = rawData.tasks.find(t => t.id === sourceId);
       if (!sourceTask) return;
+      if (isClientTaskPlanningLocked(sourceTask)) {
+        showToast('🔒 [' + sourceTask.id + '] is locked in READY while planning.');
+        return;
+      }
 
       materializeColumnVisualOrder(colKey);
       const prevStatus = sourceTask.status;
-      if (colKey === 'done') sourceTask.status = 'done';
-      else if (colKey === 'in_progress') {
+      if ((prevStatus === 'in_progress' || prevStatus === 'testing' || prevStatus === 'done') && colKey === 'ready') {
+        showToast('↩️ Move [' + sourceId + '] back to TO DO first to re-plan it.');
+        return;
+      }
+      if (prevStatus === 'done' && colKey === 'in_progress') {
+        showToast('↩️ Move [' + sourceId + '] back to TO DO first to re-code it.');
+        return;
+      }
+      if (prevStatus === 'todo' && colKey === 'ready') {
+        openModelSelectorModal(sourceId, 'plan', null, { targetColKey: 'ready', targetTaskId: null, insertBefore: false });
+        return;
+      }
+      if ((prevStatus === 'ready' || prevStatus === 'todo') && colKey === 'in_progress') {
+        openModelSelectorModal(sourceId, 'code', null, { targetColKey: 'in_progress', targetTaskId: null, insertBefore: false });
+        return;
+      }
+      if (colKey === 'done') {
+        sourceTask.status = 'done';
+        delete sourceTask.liveActivity;
+        delete sourceTask.planningLocked;
+      } else if (colKey === 'in_progress') {
         if (sourceTask.status !== 'testing') sourceTask.status = 'in_progress';
+      } else if (colKey === 'ready') {
+        sourceTask.status = 'ready';
+        if (!sourceTask.plannedAt) sourceTask.plannedAt = new Date().toISOString();
       } else {
         sourceTask.status = 'todo';
+        delete sourceTask.liveActivity;
+        delete sourceTask.planningLocked;
       }
 
       rawData.tasks = rawData.tasks.filter(t => t.id !== sourceId);
       rawData.tasks.push(sourceTask);
 
-      const colLabel = colKey === 'todo' ? 'To-Do' : colKey === 'in_progress' ? 'In Progress' : 'Done';
+      const colLabel = colKey === 'todo' ? 'To-Do' : colKey === 'ready' ? 'Ready (Planned)' : colKey === 'in_progress' ? 'In Progress' : 'Done';
       await persistTaskOrderAndStatus(
         sourceTask,
         '✋ Moved [' + sourceId + '] to ' + colLabel + (prevStatus !== sourceTask.status ? ' (' + sourceTask.status.toUpperCase() + ')' : '')
@@ -2394,7 +5303,8 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
     function renderCard(task) {
       const isDone = task.status === 'done';
       const isInProgress = task.status === 'in_progress' || task.status === 'testing';
-      const colKey = isDone ? 'done' : isInProgress ? 'in_progress' : 'todo';
+      const isReady = task.status === 'ready';
+      const colKey = isDone ? 'done' : isInProgress ? 'in_progress' : isReady ? 'ready' : 'todo';
       const safeIdAttr = escapeAttr(task.id);
       const safeIdHtml = escapeHtml(task.id);
       const safeTitleHtml = escapeHtml(task.title);
@@ -2417,9 +5327,18 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
         : task.type === 'qa' ? 'QA'
         : 'TASK';
 
-      const cardBorder = isInProgress
-        ? 'border-blue-500/50 hover:border-blue-400 ring-1 ring-blue-500/20'
-        : 'border-[var(--border,#334155)] hover:border-slate-500';
+      const isPlanningLocked = Boolean(!isDone && !isInProgress && (task.planningLocked || (isReady && task.liveActivity === 'planning')));
+      const canMultiSelect = (colKey === 'todo' || colKey === 'ready') && !isPlanningLocked;
+      const isSelected = canMultiSelect && selectedTicketIds.has(task.id);
+      const cardBorder = isPlanningLocked
+        ? 'border-slate-600/50 border-dashed bg-slate-900/60 opacity-55 grayscale-[45%] cursor-not-allowed select-none'
+        : isSelected
+          ? 'border-[var(--primary,#3b82f6)] ring-2 ring-[var(--primary,#3b82f6)]/60'
+          : isInProgress
+            ? 'border-blue-500/50 hover:border-blue-400 ring-1 ring-blue-500/20'
+            : isReady
+              ? 'border-purple-500/45 hover:border-purple-400 ring-1 ring-purple-500/15'
+              : 'border-[var(--border,#334155)] hover:border-slate-500';
 
       const actionItemsPreviewHtml = isInProgress ? \`
         <div class="mb-2.5 bg-slate-900/90 border border-amber-500/30 hover:border-amber-400/60 rounded-lg p-2 transition cursor-pointer" onclick="openTaskInspector('\${safeIdAttr}', event)" title="Click to inspect &amp; assign Action Items being waited on">
@@ -2444,38 +5363,65 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
         </div>
       \` : '';
 
+      const isCollapsed = Boolean(task.collapsed);
+      const childTasks = !isDone
+        ? (rawData.tasks || []).filter(c => String(c.parentId || '').toUpperCase() === String(task.id || '').toUpperCase() && isClientTaskInActiveBranch(c))
+        : [];
+      const openChildCount = childTasks.filter(c => c.status !== 'done').length;
+      const hasChildren = childTasks.length > 0;
+      const selectCheckboxHtml = canMultiSelect
+        ? \`<input type="checkbox" data-select-id="\${safeIdAttr}" \${isSelected ? 'checked' : ''} onclick="toggleTicketMultiSelect('\${safeIdAttr}', event)" class="w-3.5 h-3.5 rounded border-[var(--border,#475569)] accent-[var(--primary,#3b82f6)] cursor-pointer shrink-0" title="Select [\${safeIdAttr}] for batch Plan or Orchestrator Code execution">\`
+        : '';
+      const collapseBtnHtml = (hasChildren || task.isResidualChild || Boolean(task.parentId) || isInProgress) && !isPlanningLocked
+        ? \`<button onclick="toggleCardCollapse('\${safeIdAttr}', event)" class="text-xs text-slate-400 hover:text-white px-1 py-0.5 rounded hover:bg-slate-700/60 font-mono cursor-pointer" title="\${isCollapsed ? 'Expand ticket details' : 'Collapse ticket details'}">\${isCollapsed ? '▸' : '▾'}</button>\`
+        : '';
+
       return \`
-        <div data-task-id="\${safeIdAttr}" data-col="\${colKey}" draggable="true" ondragstart="handleDragStart(event, '\${safeIdAttr}')" ondragover="handleCardDragOver(event, '\${safeIdAttr}')" ondragleave="handleCardDragLeave(event)" ondrop="handleCardDrop(event, '\${safeIdAttr}')" ondragend="handleDragEnd(event)" onclick="handleCardClick('\${safeIdAttr}', event)" class="task-card bg-[var(--card,#1e293b)] border \${cardBorder} rounded-xl p-3 shadow-sm transition group cursor-grab active:cursor-grabbing">
-          <div class="flex items-start justify-between gap-2 mb-1.5">
+        <div data-task-id="\${safeIdAttr}" data-col="\${colKey}" data-planning-locked="\${isPlanningLocked ? 'true' : 'false'}" draggable="\${isPlanningLocked ? 'false' : 'true'}" ondragstart="handleDragStart(event, '\${safeIdAttr}')" ondragover="handleCardDragOver(event, '\${safeIdAttr}')" ondragleave="handleCardDragLeave(event)" ondrop="handleCardDrop(event, '\${safeIdAttr}')" ondragend="handleDragEnd(event)" onclick="handleCardClick('\${safeIdAttr}', event)" class="task-card bg-[var(--card,#1e293b)] border \${cardBorder} rounded-xl \${isCollapsed ? 'px-3 py-2' : 'p-3'} shadow-sm transition group \${isPlanningLocked ? 'cursor-not-allowed' : 'cursor-grab active:cursor-grabbing'} \${!isPlanningLocked && (task.isResidualChild || task.parentId) ? 'bg-slate-900/90 border-cyan-500/40' : ''}">
+          <div class="flex items-start justify-between gap-2 \${isCollapsed ? '' : 'mb-1.5'}">
             <div class="flex items-center gap-1.5 flex-wrap">
-              <span class="text-slate-500 hover:text-slate-300 cursor-grab select-none text-xs px-0.5" title="Drag to reorder or move between columns">⠿</span>
-              <span class="font-mono text-xs font-bold text-blue-400">\${safeIdHtml}</span>
+              \${selectCheckboxHtml}
+              \${collapseBtnHtml}
+              <span class="text-slate-500 \${isPlanningLocked ? 'cursor-not-allowed opacity-40' : 'hover:text-slate-300 cursor-grab'} select-none text-xs px-0.5" title="\${isPlanningLocked ? 'Locked while planning in READY' : 'Drag to reorder or move between columns'}">⠿</span>
+              <span class="font-mono text-xs font-bold \${task.isResidualChild || task.parentId ? 'text-cyan-300' : 'text-blue-400'}">\${safeIdHtml}</span>
               <span class="badge border rounded px-1.5 py-0.5 \${prioColor}">\${escapeHtml(task.priority || 'med')}</span>
               <span class="badge bg-slate-700/50 text-slate-300 rounded px-1.5 py-0.5">\${typeBadge}</span>
-              \${isInProgress ? \`<span onclick="openTaskInspector('\${safeIdAttr}', event)" class="badge bg-amber-500/20 text-amber-300 border border-amber-500/40 rounded px-1.5 py-0.5 cursor-pointer" title="Click to inspect Action Items">⏳ \${pendingActions.length} Action\${pendingActions.length === 1 ? '' : 's'}</span>\` : ''}
+              \${hasChildren ? \`<span class="badge bg-purple-500/20 text-purple-200 border border-purple-500/40 rounded px-1.5 py-0.5" title="Child tickets under this non-completed parent">\${task.coreCompleted ? '🧩 Main Done · ' + openChildCount + ' Residual' : '🧩 ' + childTasks.length + ' Child' + (childTasks.length === 1 ? '' : 'ren') + ' (' + openChildCount + ' Open)'}</span>\` : ''}
+              \${task.isResidualChild ? \`<span class="badge bg-cyan-500/15 text-cyan-300 border border-cyan-500/35 rounded px-1.5 py-0.5">↳ Sub-Task \${escapeHtml(task.residualLetter || '')}</span>\` : (task.parentId ? \`<span class="badge bg-cyan-500/15 text-cyan-300 border border-cyan-500/35 rounded px-1.5 py-0.5">↳ Child of \${escapeHtml(task.parentId)}\${task.isActionChild && task.actionIndex ? ' · ACT-' + task.actionIndex : ''}</span>\` : '')}
+              \${isPlanningLocked ? \`<span class="badge bg-slate-700/60 text-slate-300 border border-slate-500/50 rounded px-1.5 py-0.5 animate-pulse" title="Agent is actively exploring &amp; planning this ticket in READY — greyed out &amp; locked until implementation_plan.md is finalized (BUG-114)">🔒 🧠 Planning... (Locked)</span>\` : ''}
+              \${!isPlanningLocked && !isReady && !isInProgress && !isDone && task.annotations ? \`<span class="badge bg-amber-500/15 text-amber-300 border border-amber-500/30 rounded px-1.5 py-0.5" title="Auto-annotated in TO DO (0 plan/code credits burned)">🏷️ Annotated</span>\` : ''}
+              \${isReady && !isPlanningLocked ? \`<span class="badge bg-purple-500/20 text-purple-300 border border-purple-500/40 rounded px-1.5 py-0.5" title="Click card to examine full Implementation Plan, Model Options &amp; Code">\${task.liveActivity === 'awaiting_approval' ? '⏳ READY · Awaiting Proceed' : '📐 READY'}</span>\` : ''}
+              \${isInProgress && task.liveActivity === 'coding' ? \`<span class="badge bg-blue-500/25 text-blue-200 border border-blue-400/60 rounded px-1.5 py-0.5 animate-pulse" title="Agent is actively coding this ticket right now (FEAT-140)">⚡ Coding Live...</span>\` : ''}
+              \${isInProgress && !isCollapsed ? \`<span onclick="openTaskInspector('\${safeIdAttr}', event)" class="badge bg-amber-500/20 text-amber-300 border border-amber-500/40 rounded px-1.5 py-0.5 cursor-pointer" title="Click to inspect Action Items">⏳ \${pendingActions.length} Action\${pendingActions.length === 1 ? '' : 's'}</span>\` : ''}
             </div>
             
             <!-- Quick Reorder & Status Toggles -->
             <div class="opacity-80 group-hover:opacity-100 flex items-center gap-0.5">
-              <button onclick="moveTaskManual('\${safeIdAttr}', 'up', event)" class="text-xs text-slate-400 hover:text-white px-1 py-0.5 rounded hover:bg-slate-700/60" title="Move ticket up">↑</button>
-              <button onclick="moveTaskManual('\${safeIdAttr}', 'down', event)" class="text-xs text-slate-400 hover:text-white px-1 py-0.5 rounded hover:bg-slate-700/60" title="Move ticket down">↓</button>
-              <button onclick="openTaskInspector('\${safeIdAttr}', event)" class="text-xs hover:text-amber-300 p-0.5" title="Inspect &amp; Assign Action Items">🎯</button>
-              \${!isDone ? \`
-                <button onclick="triggerAttachFile('\${safeIdAttr}')" class="text-xs hover:text-indigo-400 p-0.5" title="Attach UX/UI .zip or context file">📎</button>
-                <button onclick="updateTaskStatus('\${safeIdAttr}', 'done')" class="text-xs hover:text-emerald-400 p-0.5" title="Mark Done">✅</button>
+              \${isPlanningLocked ? \`
+                <span class="text-[11px] text-slate-400 font-medium px-1.5 py-0.5 rounded bg-slate-800/80 border border-slate-700/60" title="Locked while planning in READY (BUG-114)">🔒 Locked</span>
               \` : \`
-                <button onclick="updateTaskStatus('\${safeIdAttr}', 'todo')" class="text-xs hover:text-amber-400 p-0.5" title="Move to To-Do">↩️</button>
+                <button onclick="moveTaskManual('\${safeIdAttr}', 'up', event)" class="text-xs text-slate-400 hover:text-white px-1 py-0.5 rounded hover:bg-slate-700/60" title="Move ticket up">↑</button>
+                <button onclick="moveTaskManual('\${safeIdAttr}', 'down', event)" class="text-xs text-slate-400 hover:text-white px-1 py-0.5 rounded hover:bg-slate-700/60" title="Move ticket down">↓</button>
+                <button onclick="openTaskInspector('\${safeIdAttr}', event)" class="text-xs hover:text-amber-300 p-0.5" title="Examine Plan, Details &amp; Action Items">🎯</button>
+                \${!isDone ? \`
+                  <button onclick="triggerAttachFile('\${safeIdAttr}')" class="text-xs hover:text-indigo-400 p-0.5" title="Attach UX/UI .zip or context file">📎</button>
+                  \${!isReady && !isInProgress ? \`<button onclick="openModelSelectorModal('\${safeIdAttr}', 'plan', event)" class="text-xs hover:text-purple-400 p-0.5" title="Plan [\${safeIdAttr}] &amp; move to READY">📐</button>\` : ''}
+                  <button onclick="updateTaskStatus('\${safeIdAttr}', 'done')" class="text-xs hover:text-emerald-400 p-0.5" title="Mark Done">✅</button>
+                \` : \`
+                  <button onclick="updateTaskStatus('\${safeIdAttr}', 'todo')" class="text-xs hover:text-amber-400 p-0.5" title="Move to To-Do">↩️</button>
+                \`}
+                \${!isInProgress && !isDone ? \`
+                  <button onclick="openModelSelectorModal('\${safeIdAttr}', 'code', event)" class="text-xs hover:text-blue-400 p-0.5" title="Code [\${safeIdAttr}] &amp; move to IN PROGRESS">⚡</button>
+                \` : ''}
               \`}
-              \${!isInProgress && !isDone ? \`
-                <button onclick="updateTaskStatus('\${safeIdAttr}', 'in_progress')" class="text-xs hover:text-blue-400 p-0.5" title="Mark In Progress">⚡</button>
-              \` : ''}
             </div>
           </div>
 
-          <h3 class="text-xs font-semibold text-[var(--foreground,#f8fafc)] leading-snug mb-1.5 \${isDone ? 'line-through opacity-70' : ''}">
+          <h3 class="text-xs font-semibold text-[var(--foreground,#f8fafc)] leading-snug \${isCollapsed ? 'truncate' : 'mb-1.5'} \${isDone ? 'line-through opacity-70' : ''}">
             \${safeTitleHtml}
           </h3>
 
+          \${isCollapsed ? '' : \`
           \${safeDescHtml ? \`
             <p class="text-xs text-[var(--muted-foreground,#94a3b8)] line-clamp-2 mb-2 leading-relaxed">
               \${safeDescHtml}
@@ -2483,6 +5429,16 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
           \` : ''}
 
           \${actionItemsPreviewHtml}
+
+          \${!isDone && !isPlanningLocked ? (() => {
+            const adv = computeTicketCreditAdvice(task);
+            return \`
+              <div onclick="openCreditAdvisor('\${safeIdAttr}', event)" class="mb-2 px-2 py-1 rounded-lg border text-[11px] font-medium flex items-center justify-between gap-1.5 cursor-pointer transition \${adv.pillClass}" title="Click for verbose Save Credits &amp; AGY Model ROI guide (Google, External, Orchestrators)">
+                <span class="truncate">\${escapeHtml(adv.shortBadge)}</span>
+                <span class="shrink-0 opacity-80">ROI ↗</span>
+              </div>
+            \`;
+          })() : ''}
 
           \${task.components && task.components.length > 0 ? \`
             <div class="flex flex-wrap gap-1 mb-2">
@@ -2498,30 +5454,55 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
 
           <!-- Action Footer -->
           <div class="pt-2 border-t border-[var(--border,#334155)]/50 flex items-center justify-between gap-2">
-            \${!isDone ? \`
+            \${!isDone ? (isPlanningLocked ? \`
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <button type="button" disabled class="bg-slate-800/70 text-slate-400 border border-slate-700/60 text-xs font-semibold px-2.5 py-1 rounded-md opacity-75 cursor-not-allowed flex items-center gap-1" title="Locked &amp; greyed out in READY while Implementation Plan is drafted (BUG-114)">
+                  <span>🔒</span> Planning Locked
+                </button>
+                <button onclick="unlockPlanningTicket('\${safeIdAttr}', event)" class="bg-slate-800/80 hover:bg-slate-700 text-slate-300 border border-slate-600/60 text-xs font-medium px-2 py-1 rounded-md transition cursor-pointer" title="Unlock and return [\${safeIdAttr}] to TO DO without executing a turn">
+                  🔓 Unlock
+                </button>
+              </div>
+            \` : \`
               <div class="flex items-center gap-1.5 flex-wrap">
                 \${isInProgress ? \`
                   <button onclick="openTaskInspector('\${safeIdAttr}', event)" class="bg-amber-500/20 hover:bg-amber-500/35 text-amber-200 border border-amber-500/40 text-xs font-semibold px-2.5 py-1 rounded-md transition flex items-center gap-1 cursor-pointer" title="View Action Items being waited on &amp; do or assign to Antigravity">
                     <span>⏳</span> Action Items (\${pendingActions.length})
                   </button>
-                \` : ''}
-                <button onclick="kickoffTask('\${safeIdAttr}')" class="bg-blue-600/20 hover:bg-blue-600/40 text-blue-300 border border-blue-500/40 text-xs font-semibold px-2.5 py-1 rounded-md transition flex items-center gap-1 cursor-pointer" title="Execute /backlog-start \${safeIdAttr}">
-                  <span>🤖</span> Kickoff Prompt
-                </button>
-                <button onclick="planTask('\${safeIdAttr}')" class="bg-purple-600/20 hover:bg-purple-600/40 text-purple-300 border border-purple-500/40 text-xs font-semibold px-2 py-1 rounded-md transition flex items-center gap-1 cursor-pointer" title="Focus implementation_plan.md &amp; task.md on \${safeIdAttr} (/backlog-plan \${safeIdAttr})">
-                  <span>📐</span> Plan
-                </button>
+                  <button onclick="updateTaskStatus('\${safeIdAttr}', 'todo')" class="bg-slate-800/90 hover:bg-slate-700 text-slate-300 border border-slate-600/50 text-xs font-medium px-2 py-1 rounded-md transition flex items-center gap-1 cursor-pointer" title="Move [\${safeIdAttr}] back to TO DO to re-plan (0 turns run)">
+                    <span>↩️</span> To-Do
+                  </button>
+                \` : isReady ? \`
+                  <button onclick="openTaskInspector('\${safeIdAttr}', event)" class="bg-indigo-600/25 hover:bg-indigo-600/45 text-indigo-200 border border-indigo-500/40 text-xs font-semibold px-2.5 py-1 rounded-md transition flex items-center gap-1 cursor-pointer" title="Examine full Implementation Plan, Model Options &amp; Code [\${safeIdAttr}]">
+                    <span>🔎</span> Examine
+                  </button>
+                  <button onclick="openModelSelectorModal('\${safeIdAttr}', 'code', event)" class="bg-emerald-600/25 hover:bg-emerald-600/45 text-emerald-200 border border-emerald-500/40 text-xs font-semibold px-2.5 py-1 rounded-md transition flex items-center gap-1 cursor-pointer" title="Select best AGY Coding Model, move [\${safeIdAttr}] to IN PROGRESS &amp; execute plan">
+                    <span>💻</span> Code
+                  </button>
+                  <button onclick="openModelSelectorModal('\${safeIdAttr}', 'plan', event)" class="bg-purple-600/15 hover:bg-purple-600/35 text-purple-300 border border-purple-500/30 text-xs font-semibold px-2 py-1 rounded-md transition flex items-center gap-1 cursor-pointer" title="Re-plan [\${safeIdAttr}] with optimal AGY Planning Model">
+                    <span>📐</span> Re-Plan
+                  </button>
+                \` : \`
+                  <button onclick="openModelSelectorModal('\${safeIdAttr}', 'plan', event)" class="bg-purple-600/25 hover:bg-purple-600/45 text-purple-200 border border-purple-500/40 text-xs font-semibold px-2.5 py-1 rounded-md transition flex items-center gap-1 cursor-pointer" title="Select best AGY Planning Model, move [\${safeIdAttr}] to READY &amp; run /backlog-plan">
+                    <span>📐</span> Plan
+                  </button>
+                \`}
                 <button onclick="triggerAttachFile('\${safeIdAttr}')" class="bg-slate-800/90 hover:bg-slate-700 text-slate-300 border border-slate-600/50 text-xs px-2 py-1 rounded-md transition cursor-pointer" title="Attach UX/UI .zip or spec file">
                   📎
                 </button>
               </div>
-            \` : \`
+            \`) : \`
               <span class="text-xs text-emerald-400 font-medium">✓ Completed</span>
             \`}
-            <button onclick="copyCliCommand('npm run backlog status \${safeIdAttr} in_progress')" class="text-xs text-[var(--muted-foreground,#94a3b8)] hover:text-white font-mono cursor-pointer">
-              CLI copy
-            </button>
+            \${isPlanningLocked ? \`
+              <span class="text-xs text-slate-500 font-mono cursor-not-allowed">Locked</span>
+            \` : \`
+              <button onclick="copyCliCommand('npm run backlog status \${safeIdAttr} in_progress')" class="text-xs text-[var(--muted-foreground,#94a3b8)] hover:text-white font-mono cursor-pointer">
+                CLI copy
+              </button>
+            \`}
           </div>
+          \`}
         </div>
       \`;
     }
@@ -2531,10 +5512,12 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
       updateSortButtonsUI();
       
       const filterTask = (t) => {
+        if (!isClientTaskInActiveBranch(t)) return false;
         const matchesQuery = !q || t.title.toLowerCase().includes(q) || t.id.toLowerCase().includes(q) || (t.description && t.description.toLowerCase().includes(q));
         if (!matchesQuery) return false;
         if (currentFilter === 'all') return true;
         if (currentFilter === 'todo') return t.status === 'todo';
+        if (currentFilter === 'ready') return t.status === 'ready';
         if (currentFilter === 'in_progress') return t.status === 'in_progress' || t.status === 'testing';
         if (currentFilter === 'done') return t.status === 'done';
         if (currentFilter === 'high') return t.priority === 'high';
@@ -2542,19 +5525,32 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
       };
 
       const todoTasks = sortColumnTasks(rawData.tasks.filter(t => t.status === 'todo' && filterTask(t)), columnSorts.todo);
-      const inProgressTasks = sortColumnTasks(rawData.tasks.filter(t => (t.status === 'in_progress' || t.status === 'testing') && filterTask(t)), columnSorts.in_progress);
+      const readyTasks = sortColumnTasks(rawData.tasks.filter(t => t.status === 'ready' && filterTask(t)), columnSorts.ready);
+      const allInProgressTasks = sortColumnTasks(rawData.tasks.filter(t => (t.status === 'in_progress' || t.status === 'testing') && filterTask(t)), columnSorts.in_progress);
       const doneTasks = sortColumnTasks(rawData.tasks.filter(t => t.status === 'done' && filterTask(t)), columnSorts.done);
 
-      document.getElementById('col-todo').innerHTML = todoTasks.map(renderCard).join('') || '<div class="text-xs text-slate-500 p-4 text-center">No to-do tasks — drag a ticket here</div>';
-      document.getElementById('col-inprogress').innerHTML = inProgressTasks.map(renderCard).join('') || '<div class="text-xs text-slate-500 p-4 text-center">No active tasks in progress — drag a ticket here</div>';
-      document.getElementById('col-done').innerHTML = doneTasks.map(renderCard).join('') || '<div class="text-xs text-slate-500 p-4 text-center">No completed tasks — drag a ticket here</div>';
+      const renderColWithChildren = (colTasks) => {
+        const topLevel = colTasks.filter(t => !(t.parentId && colTasks.some(p => String(p.id).toUpperCase() === String(t.parentId).toUpperCase())));
+        return topLevel.map(t => {
+          const kids = colTasks.filter(c => String(c.parentId || '').toUpperCase() === String(t.id || '').toUpperCase());
+          if (kids.length === 0) return renderCard(t);
+          return '<div class="space-y-2">' + renderCard(t) + '<div class="ml-3 pl-2.5 border-l-2 border-blue-500/45 space-y-2">' + kids.map(renderCard).join('') + '</div></div>';
+        }).join('');
+      };
+
+      document.getElementById('col-todo').innerHTML = renderColWithChildren(todoTasks) || '<div class="text-xs text-slate-500 p-4 text-center">No unplanned to-do tasks in this branch — drag a ticket here</div>';
+      document.getElementById('col-ready').innerHTML = renderColWithChildren(readyTasks) || '<div class="text-xs text-slate-500 p-4 text-center">No planned tasks ready in this branch — click 📐 Plan or drag here</div>';
+      document.getElementById('col-inprogress').innerHTML = renderColWithChildren(allInProgressTasks) || '<div class="text-xs text-slate-500 p-4 text-center">No active tasks in progress in this branch — drag a ticket here</div>';
+      document.getElementById('col-done').innerHTML = doneTasks.map(renderCard).join('') || '<div class="text-xs text-slate-500 p-4 text-center">No completed tasks in this branch — drag a ticket here</div>';
 
       document.getElementById('count-todo').textContent = todoTasks.length;
-      document.getElementById('count-inprogress').textContent = inProgressTasks.length;
+      document.getElementById('count-ready').textContent = readyTasks.length;
+      document.getElementById('count-inprogress').textContent = allInProgressTasks.length;
       document.getElementById('count-done').textContent = doneTasks.length;
+      updateMultiSelectBar();
     }
 
-    let lastTaskSignature = JSON.stringify((rawData.tasks || []).map(t => t.id + ':' + t.status + ':' + t.title + ':' + (t.waitingOn || '') + ':' + JSON.stringify(t.actionItems || [])));
+    let lastTaskSignature = JSON.stringify((rawData.tasks || []).map(t => t.id + ':' + t.status + ':' + (t.liveActivity || '') + ':' + Boolean(t.collapsed) + ':' + t.title + ':' + (t.waitingOn || '') + ':' + JSON.stringify(t.actionItems || [])));
 
     async function syncLiveBacklogFromBridge(showNotification = false) {
       try {
@@ -2566,9 +5562,11 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
           const live = await res.json();
           if (live && Array.isArray(live.tasks)) {
             setBridgeBadge(true);
-            const nextSig = JSON.stringify(live.tasks.map(t => t.id + ':' + t.status + ':' + t.title + ':' + (t.waitingOn || '') + ':' + JSON.stringify(t.actionItems || [])));
+            const nextSig = JSON.stringify(live.tasks.map(t => t.id + ':' + t.status + ':' + (t.liveActivity || '') + ':' + Boolean(t.collapsed) + ':' + t.title + ':' + (t.waitingOn || '') + ':' + JSON.stringify(t.actionItems || [])));
             if (nextSig !== lastTaskSignature || showNotification) {
               rawData.tasks = live.tasks;
+              if (live.gitContext) rawData.gitContext = live.gitContext;
+              if (typeof live.implementationPlanMd === 'string') rawData.implementationPlanMd = live.implementationPlanMd;
               if (Array.isArray(live.milestones)) rawData.milestones = live.milestones;
               lastTaskSignature = nextSig;
               renderBoard();
@@ -2593,11 +5591,19 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
       }
     }
 
-    // Initial render + local bridge probe + live auto-sync every 2.5s and on window focus
+    // Initial render + local bridge probe + visibility-aware live auto-sync (FEAT-140 / FEAT-155 zero-idle-CPU)
     renderBoard();
     probeBridge();
     syncLiveBacklogFromBridge(false);
-    setInterval(() => syncLiveBacklogFromBridge(false), 2500);
+    setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      syncLiveBacklogFromBridge(false);
+    }, 2500);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) syncLiveBacklogFromBridge(false);
+      });
+    }
     window.addEventListener('focus', () => syncLiveBacklogFromBridge(false));
   </script>
 </body>
@@ -3190,7 +6196,14 @@ function writePlanningArtifacts(data, rootDir = REPO_ROOT, brainDirs = [], force
   }
 
   fs.writeFileSync(path.join(planningDir, 'task.md'), customTaskMd || taskMd, 'utf8');
-  fs.writeFileSync(path.join(planningDir, 'implementation_plan.md'), customPlanMd || planMd, 'utf8');
+  const wsPlanPathOut = path.join(planningDir, 'implementation_plan.md');
+  const wsPlanIsCustom = fs.existsSync(wsPlanPathOut)
+    && !fs.readFileSync(wsPlanPathOut, 'utf8').slice(0, 500).includes('<!-- antigravity-planning-sync -->');
+  if (customPlanMd) {
+    fs.writeFileSync(wsPlanPathOut, customPlanMd, 'utf8');
+  } else if (!wsPlanIsCustom) {
+    fs.writeFileSync(wsPlanPathOut, planMd, 'utf8');
+  }
   fs.writeFileSync(path.join(planningDir, 'walkthrough.md'), customWalkMd || walkthroughMd, 'utf8');
 }
 
@@ -3205,7 +6218,26 @@ function writeReviewPaneArtifacts(data, rootDir = REPO_ROOT, forceOverwriteBrain
   fs.mkdirSync(path.dirname(localHtmlPath), { recursive: true });
   fs.writeFileSync(localHtmlPath, htmlContent, 'utf8');
 
+  // If a legacy/ad-hoc root backlog.html or backlog_kanban.html exists in the repo, remove or replace it so only the canonical Kanban design is served
+  for (const legacyRootHtml of ['backlog.html', 'backlog_kanban.html', 'docs/backlog_kanban.html']) {
+    const legacyFull = path.join(rootDir, legacyRootHtml);
+    if (fs.existsSync(legacyFull)) {
+      try {
+        fs.unlinkSync(legacyFull);
+      } catch {}
+    }
+  }
+
   const brainDirs = findTargetBrainDirs(data, rootDir);
+  if (brainDirs.length > 0) {
+    if (!data.meta) data.meta = {};
+    if (data.meta.lastBrainDir !== brainDirs[0]) {
+      data.meta.lastBrainDir = brainDirs[0];
+      try {
+        fs.writeFileSync(path.join(rootDir, 'docs', 'backlog.json'), JSON.stringify(data, null, 2) + '\n', 'utf8');
+      } catch {}
+    }
+  }
   writePlanningArtifacts(data, rootDir, brainDirs, forceOverwriteBrainPlan);
 
   if (brainDirs.length === 0) {
@@ -3219,6 +6251,17 @@ function writeReviewPaneArtifacts(data, rootDir = REPO_ROOT, forceOverwriteBrain
   console.log(`   - file://${path.join(rootDir, 'docs', 'planning', 'implementation_plan.md')}`);
 
   for (const brainDir of brainDirs) {
+    // Remove any duplicate non-canonical Kanban HTML artifacts (e.g. backlog_kanban.html, kanban.html) in the brain directory
+    // so the Antigravity Review pane always displays the single canonical backlog.html design.
+    for (const duplicateKanban of ['backlog_kanban.html', 'backlog_kanban.html.metadata.json', 'kanban.html', 'kanban.html.metadata.json']) {
+      const dupPath = path.join(brainDir, duplicateKanban);
+      if (fs.existsSync(dupPath)) {
+        try {
+          fs.unlinkSync(dupPath);
+        } catch {}
+      }
+    }
+
     const htmlPath = path.join(brainDir, 'backlog.html');
     const htmlMetaPath = path.join(brainDir, 'backlog.html.metadata.json');
     const mdPath = path.join(brainDir, 'backlog-board.md');
@@ -3263,7 +6306,31 @@ function writeReviewPaneArtifacts(data, rootDir = REPO_ROOT, forceOverwriteBrain
   }
 }
 
-const BRIDGE_VERSION = '1.6.0';
+const BRIDGE_VERSION = '1.9.6';
+
+function registerBridgeAntigravityContext() {
+  if (!process.env.ANTIGRAVITY_LS_ADDRESS || !process.env.ANTIGRAVITY_CSRF_TOKEN) return;
+  try {
+    const payload = JSON.stringify({
+      repoRoot: REPO_ROOT,
+      lsAddress: process.env.ANTIGRAVITY_LS_ADDRESS,
+      csrfToken: process.env.ANTIGRAVITY_CSRF_TOKEN,
+      projectId: process.env.ANTIGRAVITY_PROJECT_ID || ''
+    });
+    const regReq = http.request({
+      hostname: '127.0.0.1',
+      port: DEFAULT_PORT,
+      path: '/api/register-context',
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) },
+      timeout: 300
+    });
+    regReq.on('error', () => {});
+    regReq.on('timeout', () => regReq.destroy());
+    regReq.write(payload);
+    regReq.end();
+  } catch {}
+}
 
 function spawnBridgeDaemon() {
   try {
@@ -3292,18 +6359,422 @@ function ensureDaemonRunning() {
       try {
         const info = JSON.parse(raw || '{}');
         if (info.version !== BRIDGE_VERSION) {
-          spawnSync('pkill', ['-f', 'backlog.mjs serve'], { timeout: 1000 });
-          setTimeout(spawnBridgeDaemon, 80);
+          const shutReq = http.request({
+            hostname: '127.0.0.1',
+            port: DEFAULT_PORT,
+            path: '/api/shutdown',
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Content-Length': 2 },
+            timeout: 300
+          }, () => {
+            setTimeout(() => {
+              spawnBridgeDaemon();
+              setTimeout(registerBridgeAntigravityContext, 350);
+            }, 120);
+          });
+          shutReq.on('error', () => {
+            spawnSync('pkill', ['-f', 'backlog.mjs serve'], { timeout: 1000 });
+            setTimeout(() => {
+              spawnBridgeDaemon();
+              setTimeout(registerBridgeAntigravityContext, 350);
+            }, 120);
+          });
+          shutReq.write('{}');
+          shutReq.end();
+        } else {
+          registerBridgeAntigravityContext();
         }
       } catch {}
     });
   });
   req.on('error', () => {
     spawnBridgeDaemon();
+    setTimeout(registerBridgeAntigravityContext, 350);
   });
   req.on('timeout', () => {
     req.destroy();
   });
+}
+
+let activeHostVoiceSession = null;
+
+function parseEnvFileMap(filePath) {
+  const map = {};
+  try {
+    if (!fs.existsSync(filePath)) return map;
+    const raw = fs.readFileSync(filePath, 'utf8');
+    for (const line of raw.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const eq = trimmed.indexOf('=');
+      if (eq <= 0) continue;
+      const key = trimmed.slice(0, eq).trim();
+      let val = trimmed.slice(eq + 1).trim();
+      if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+        val = val.slice(1, -1);
+      }
+      if (val && map[key] === undefined) map[key] = val;
+    }
+  } catch {}
+  return map;
+}
+
+function discoverAsrConfig(targetRoot) {
+  const cfg = {
+    geminiApiKey: process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '',
+    geminiModel: process.env.GEMINI_FAST_MODEL || process.env.GEMINI_MODEL || '',
+    whisperBaseUrl: process.env.VASTAI_WHISPER_BASE_URL || '',
+    whisperApiKey: process.env.VASTAI_WHISPER_API_KEY || '',
+    whisperModel: process.env.VASTAI_WHISPER_MODEL || 'Systran/faster-whisper-large-v3',
+    openaiApiKey: process.env.OPENAI_API_KEY || '',
+    openaiBaseUrl: process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1',
+    openaiWhisperModel: process.env.OPENAI_WHISPER_MODEL || 'whisper-1'
+  };
+
+  const candidateDirs = [];
+  if (targetRoot) candidateDirs.push(targetRoot);
+  if (REPO_ROOT && !candidateDirs.includes(REPO_ROOT)) candidateDirs.push(REPO_ROOT);
+  const homeGemini = path.join(os.homedir(), '.gemini');
+  candidateDirs.push(homeGemini);
+
+  const parentDir = path.dirname(targetRoot || REPO_ROOT);
+  try {
+    for (const entry of fs.readdirSync(parentDir, { withFileTypes: true })) {
+      if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+      const full = path.join(parentDir, entry.name);
+      if (!candidateDirs.includes(full)) candidateDirs.push(full);
+    }
+  } catch {}
+
+  const relEnvPaths = ['.env', '.env.local', 'server/.env', 'server/.env.local', 'apps/api/.env', 'apps/api/.env.local'];
+  for (const dir of candidateDirs) {
+    for (const rel of relEnvPaths) {
+      const envMap = parseEnvFileMap(path.join(dir, rel));
+      if (!cfg.geminiApiKey && (envMap.GEMINI_API_KEY || envMap.GOOGLE_API_KEY)) {
+        cfg.geminiApiKey = envMap.GEMINI_API_KEY || envMap.GOOGLE_API_KEY;
+      }
+      if (!cfg.geminiModel && (envMap.GEMINI_FAST_MODEL || envMap.GEMINI_MODEL)) {
+        cfg.geminiModel = envMap.GEMINI_FAST_MODEL || envMap.GEMINI_MODEL;
+      }
+      if (!cfg.whisperBaseUrl && envMap.VASTAI_WHISPER_BASE_URL) {
+        cfg.whisperBaseUrl = envMap.VASTAI_WHISPER_BASE_URL;
+        if (!cfg.whisperApiKey && envMap.VASTAI_WHISPER_API_KEY) cfg.whisperApiKey = envMap.VASTAI_WHISPER_API_KEY;
+        if (envMap.VASTAI_WHISPER_MODEL) cfg.whisperModel = envMap.VASTAI_WHISPER_MODEL;
+      }
+      if (!cfg.openaiApiKey && envMap.OPENAI_API_KEY) {
+        cfg.openaiApiKey = envMap.OPENAI_API_KEY;
+        if (envMap.OPENAI_BASE_URL) cfg.openaiBaseUrl = envMap.OPENAI_BASE_URL;
+      }
+    }
+  }
+  return cfg;
+}
+
+async function transcribeViaWhisperEndpoint(audioBuffer, mimeType, langHint, baseUrl, apiKey, model) {
+  const endpoint = baseUrl.replace(/\/+$/, '') + '/audio/transcriptions';
+  const cleanMime = (mimeType || 'audio/webm').split(';')[0].trim() || 'audio/webm';
+  const ext = cleanMime.includes('mp4') || cleanMime.includes('m4a') ? 'm4a' : (cleanMime.includes('wav') ? 'wav' : 'webm');
+  const form = new FormData();
+  const blob = new Blob([new Uint8Array(audioBuffer)], { type: cleanMime });
+  form.append('file', blob, 'voice.' + ext);
+  form.append('model', model);
+  if (langHint) {
+    const shortLang = String(langHint).split(/[-_]/)[0].toLowerCase();
+    if (shortLang && shortLang.length === 2) form.append('language', shortLang);
+  }
+  const headers = {};
+  if (apiKey) headers.Authorization = 'Bearer ' + apiKey;
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers,
+    body: form,
+    signal: AbortSignal.timeout(25000)
+  });
+  if (!res.ok) {
+    const errTxt = await res.text().catch(() => '');
+    throw new Error('Whisper HTTP ' + res.status + ': ' + errTxt.slice(0, 160));
+  }
+  const data = await res.json();
+  return String(data.text || data.transcript || '').trim();
+}
+
+async function transcribeViaGemini(audioBuffer, mimeType, langHint, apiKey, preferredModel) {
+  const cleanMime = (mimeType || 'audio/webm').split(';')[0].trim() || 'audio/webm';
+  const modelsToTry = [];
+  for (const m of ['gemini-3.5-flash-lite', 'gemini-3.8-flash', preferredModel, 'gemini-2.5-flash']) {
+    if (m && !modelsToTry.includes(m) && !m.includes('2.0-flash')) modelsToTry.push(m);
+  }
+  const langClause = langHint ? (' Language hint: ' + langHint + ' (preserve the exact spoken language, whether English, French, Dutch, or other).') : '';
+  let lastErr = null;
+
+  for (const model of modelsToTry) {
+    try {
+      const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent';
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey
+        },
+        signal: AbortSignal.timeout(25000),
+        body: JSON.stringify({
+          contents: [{
+            role: 'user',
+            parts: [
+              {
+                text: 'Transcribe this spoken audio accurately into plain text in the spoken language.' + langClause + ' Return ONLY the spoken words without extra commentary or surrounding quotes. If the audio contains only silence or background noise with no speech, return an empty string.'
+              },
+              {
+                inlineData: {
+                  mimeType: cleanMime,
+                  data: audioBuffer.toString('base64')
+                }
+              }
+            ]
+          }],
+          generationConfig: { temperature: 0.0 }
+        })
+      });
+      if (!res.ok) {
+        const errTxt = await res.text().catch(() => '');
+        lastErr = new Error('Gemini [' + model + '] HTTP ' + res.status + ': ' + errTxt.slice(0, 160));
+        continue;
+      }
+      const json = await res.json();
+      const rawText = (json.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('').trim();
+      const cleaned = rawText.replace(/^(EMPTY|\(silence\)|\[silence\])$/i, '').trim();
+      return { transcript: cleaned, provider: 'gemini:' + model };
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr || new Error('Gemini audio transcription failed');
+}
+
+async function transcribeAudioBuffer(audioBuffer, mimeType, langHint, targetRoot) {
+  if (!audioBuffer || audioBuffer.length < 64) {
+    return { transcript: '', provider: 'empty' };
+  }
+  const cfg = discoverAsrConfig(targetRoot);
+  const errors = [];
+
+  if (cfg.whisperBaseUrl) {
+    try {
+      const text = await transcribeViaWhisperEndpoint(audioBuffer, mimeType, langHint, cfg.whisperBaseUrl, cfg.whisperApiKey, cfg.whisperModel);
+      return { transcript: text, provider: 'vastai-whisper' };
+    } catch (err) {
+      errors.push(err.message);
+    }
+  }
+
+  if (cfg.geminiApiKey) {
+    try {
+      return await transcribeViaGemini(audioBuffer, mimeType, langHint, cfg.geminiApiKey, cfg.geminiModel);
+    } catch (err) {
+      errors.push(err.message);
+    }
+  }
+
+  if (cfg.openaiApiKey) {
+    try {
+      const text = await transcribeViaWhisperEndpoint(audioBuffer, mimeType, langHint, cfg.openaiBaseUrl, cfg.openaiApiKey, cfg.openaiWhisperModel);
+      return { transcript: text, provider: 'openai-whisper' };
+    } catch (err) {
+      errors.push(err.message);
+    }
+  }
+
+  throw new Error(errors.length > 0 ? errors.join(' | ') : 'No ASR provider (GEMINI_API_KEY / WHISPER / OPENAI_API_KEY) found');
+}
+
+function ensureMacMicHelperBinary() {
+  if (process.platform !== 'darwin') {
+    throw new Error('Host microphone fallback is only supported on macOS');
+  }
+  const binPath = path.join(os.tmpdir(), 'agy-mic-recorder-v1');
+  if (fs.existsSync(binPath)) return binPath;
+
+  const swiftPath = path.join(os.tmpdir(), 'agy-mic-recorder-v1.swift');
+  const cachePath = path.join(os.tmpdir(), 'agy-swift-module-cache');
+  fs.mkdirSync(cachePath, { recursive: true });
+  const swiftSrc = [
+    'import Foundation',
+    'import AVFoundation',
+    '',
+    'let outPath = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "/tmp/agy_voice_capture.m4a"',
+    'let url = URL(fileURLWithPath: outPath)',
+    'let settings: [String: Any] = [',
+    '    AVFormatIDKey: Int(kAudioFormatMPEG4AAC),',
+    '    AVSampleRateKey: 16000,',
+    '    AVNumberOfChannelsKey: 1,',
+    '    AVEncoderAudioQualityKey: AVAudioQuality.medium.rawValue',
+    ']',
+    'do {',
+    '    let recorder = try AVAudioRecorder(url: url, settings: settings)',
+    '    recorder.prepareToRecord()',
+    '    if !recorder.record() {',
+    '        fputs("RECORD_START_FAILED\\n", stderr)',
+    '        exit(2)',
+    '    }',
+    '    print("RECORDING_STARTED")',
+    '    fflush(stdout)',
+    '    signal(SIGTERM, SIG_IGN)',
+    '    signal(SIGINT, SIG_IGN)',
+    '    let sigTermSrc = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)',
+    '    let sigIntSrc = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)',
+    '    let finish = {',
+    '        recorder.stop()',
+    '        print("RECORDING_STOPPED")',
+    '        fflush(stdout)',
+    '        exit(0)',
+    '    }',
+    '    sigTermSrc.setEventHandler(handler: finish)',
+    '    sigIntSrc.setEventHandler(handler: finish)',
+    '    sigTermSrc.resume()',
+    '    sigIntSrc.resume()',
+    '    DispatchQueue.global().async {',
+    '        _ = readLine()',
+    '        DispatchQueue.main.async(execute: finish)',
+    '    }',
+    '    RunLoop.main.run()',
+    '} catch {',
+    '    fputs("ERROR: \\(error.localizedDescription)\\n", stderr)',
+    '    exit(1)',
+    '}'
+  ].join('\n');
+
+  fs.writeFileSync(swiftPath, swiftSrc, 'utf8');
+  const compiled = spawnSync('swiftc', ['-module-cache-path', cachePath, swiftPath, '-o', binPath], {
+    timeout: 20000,
+    encoding: 'utf8'
+  });
+  if (compiled.status !== 0 || !fs.existsSync(binPath)) {
+    throw new Error('Failed to compile macOS mic helper: ' + (compiled.stderr || compiled.error?.message || 'unknown'));
+  }
+  return binPath;
+}
+
+function cleanupHostVoiceSession(session) {
+  if (!session) return;
+  if (session.autoStopTimer) clearTimeout(session.autoStopTimer);
+  try {
+    if (session.proc && !session.proc.killed) {
+      session.proc.kill('SIGTERM');
+    }
+  } catch {}
+  try {
+    if (session.outPath && fs.existsSync(session.outPath)) {
+      fs.unlinkSync(session.outPath);
+    }
+  } catch {}
+}
+
+async function startHostMicRecording() {
+  if (activeHostVoiceSession) {
+    cleanupHostVoiceSession(activeHostVoiceSession);
+    activeHostVoiceSession = null;
+  }
+  const binPath = ensureMacMicHelperBinary();
+  const outPath = path.join(os.tmpdir(), 'agy-voice-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7) + '.m4a');
+  const proc = spawn(binPath, [outPath], { stdio: ['pipe', 'pipe', 'pipe'] });
+
+  const session = { proc, outPath, startedAt: Date.now(), stderr: '', autoStopTimer: null };
+  activeHostVoiceSession = session;
+
+  await new Promise((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        cleanupHostVoiceSession(session);
+        if (activeHostVoiceSession === session) activeHostVoiceSession = null;
+        reject(new Error('Timed out waiting for macOS microphone stream'));
+      }
+    }, 4000);
+
+    proc.stdout.on('data', chunk => {
+      if (!settled && String(chunk).includes('RECORDING_STARTED')) {
+        settled = true;
+        clearTimeout(timer);
+        resolve();
+      }
+    });
+    proc.stderr.on('data', chunk => {
+      session.stderr += String(chunk);
+    });
+    proc.on('error', err => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        reject(err);
+      }
+    });
+    proc.on('exit', code => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        reject(new Error(session.stderr.trim() || ('Recorder exited with code ' + code)));
+      }
+    });
+  });
+
+  session.autoStopTimer = setTimeout(() => {
+    if (activeHostVoiceSession === session) {
+      cleanupHostVoiceSession(session);
+      activeHostVoiceSession = null;
+    }
+  }, 90000);
+
+  return { ok: true, engine: 'host-mic' };
+}
+
+async function stopHostMicRecordingAndTranscribe(langHint, targetRoot) {
+  const session = activeHostVoiceSession;
+  activeHostVoiceSession = null;
+  if (!session) {
+    return { ok: false, error: 'No active microphone recording session' };
+  }
+  if (session.autoStopTimer) clearTimeout(session.autoStopTimer);
+
+  await new Promise((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (!done) {
+        done = true;
+        resolve();
+      }
+    };
+    const timer = setTimeout(() => {
+      try { session.proc.kill('SIGINT'); } catch {}
+      setTimeout(finish, 250);
+    }, 2000);
+
+    session.proc.once('exit', () => {
+      clearTimeout(timer);
+      finish();
+    });
+    try {
+      session.proc.stdin.write('\n');
+      session.proc.stdin.end();
+    } catch {
+      try { session.proc.kill('SIGINT'); } catch {}
+    }
+  });
+
+  let audioBuf = null;
+  try {
+    if (fs.existsSync(session.outPath)) {
+      audioBuf = fs.readFileSync(session.outPath);
+      fs.unlinkSync(session.outPath);
+    }
+  } catch {}
+
+  if (!audioBuf || audioBuf.length < 128) {
+    return { ok: true, transcript: '', provider: 'empty', engine: 'host-mic' };
+  }
+
+  const res = await transcribeAudioBuffer(audioBuf, 'audio/mp4', langHint, targetRoot);
+  return { ok: true, transcript: res.transcript, provider: res.provider, engine: 'host-mic' };
 }
 
 function startBridgeServer(port = DEFAULT_PORT) {
@@ -3348,8 +6819,70 @@ function startBridgeServer(port = DEFAULT_PORT) {
 
     if (req.method === 'GET' && url.pathname === '/api/backlog') {
       const targetRoot = resolveSafeRepoRoot(url.searchParams.get('repoRoot'));
+      const absTarget = path.resolve(targetRoot);
+      const jsonPath = path.join(absTarget, 'docs', 'backlog.json');
+      const wsPlanPath = path.join(absTarget, 'docs', 'planning', 'implementation_plan.md');
+      let jsonMtime = 0;
+      let planMtime = 0;
+      try { if (fs.existsSync(jsonPath)) jsonMtime = fs.statSync(jsonPath).mtimeMs; } catch {}
+      try { if (fs.existsSync(wsPlanPath)) planMtime = fs.statSync(wsPlanPath).mtimeMs; } catch {}
+      const now = Date.now();
+      const cachedPoll = BRIDGE_BACKLOG_POLL_CACHE.get(absTarget);
+      if (
+        cachedPoll &&
+        cachedPoll.jsonMtime === jsonMtime &&
+        cachedPoll.planMtime === planMtime &&
+        (now - cachedPoll.at) < 2500
+      ) {
+        sendJson(res, 200, cachedPoll.payload);
+        return;
+      }
+      const skipSelfHeal = Boolean(
+        cachedPoll &&
+        cachedPoll.jsonMtime === jsonMtime &&
+        cachedPoll.planMtime === planMtime &&
+        (now - cachedPoll.lastSelfHealAt) < 10000
+      );
+      const data = loadBacklog(targetRoot, { skipSelfHeal });
+      const gitContext = detectGitWorktreeContext(targetRoot);
+      const planData = loadActiveImplementationPlanData(targetRoot, data);
+      const enrichedTasks = (data.tasks || []).map(t => {
+        const idKey = String(t.id || '').toUpperCase();
+        const isActivePlan = Array.isArray(data.activePlanTaskIds) &&
+          data.activePlanTaskIds.some(aid => String(aid).toUpperCase() === idKey);
+        const extractedPlanSection = planData.perTicketSections[idKey] || (isActivePlan ? planData.fullMd : '');
+        return extractedPlanSection ? { ...t, extractedPlanSection } : t;
+      });
+      const payload = { ok: true, repoRoot: targetRoot, gitContext, implementationPlanMd: planData.fullMd || '', ...data, tasks: enrichedTasks };
+      BRIDGE_BACKLOG_POLL_CACHE.set(absTarget, {
+        jsonMtime,
+        planMtime,
+        at: now,
+        lastSelfHealAt: skipSelfHeal ? cachedPoll.lastSelfHealAt : now,
+        payload
+      });
+      sendJson(res, 200, payload);
+      return;
+    }
+
+    if (req.method === 'GET' && url.pathname === '/api/backlog/children') {
+      const targetRoot = resolveSafeRepoRoot(url.searchParams.get('repoRoot'));
       const data = loadBacklog(targetRoot);
-      sendJson(res, 200, { ok: true, repoRoot: targetRoot, ...data });
+      const gitContext = detectGitWorktreeContext(targetRoot);
+      const allBranches = url.searchParams.get('allBranches') === '1' || url.searchParams.get('allBranches') === 'true';
+      const openOnly = url.searchParams.get('openOnly') === '1' || url.searchParams.get('openOnly') === 'true';
+      const parentId = url.searchParams.get('parentId') || null;
+      const scopedTasks = allBranches ? (data.tasks || []) : (data.tasks || []).filter(t => isTaskVisibleInBranch(t, gitContext));
+      const result = getChildrenOfIncompleteParents(scopedTasks, { parentId, openOnly });
+      sendJson(res, 200, {
+        ok: true,
+        repoRoot: targetRoot,
+        gitContext,
+        parentCount: result.parents.length,
+        count: result.children.length,
+        parents: result.parents,
+        children: result.children
+      });
       return;
     }
 
@@ -3357,13 +6890,68 @@ function startBridgeServer(port = DEFAULT_PORT) {
       const targetRoot = resolveSafeRepoRoot(url.searchParams.get('repoRoot'));
       const data = loadBacklog(targetRoot);
       const html = generateReviewArtifactHtml(data, targetRoot);
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Permissions-Policy': 'microphone=*', 'Cache-Control': 'no-store' });
       res.end(html);
       return;
     }
 
-    const executeBridgeAction = (endpoint, body) => {
+    const executeBridgeAction = async (endpoint, body) => {
       const targetRoot = resolveSafeRepoRoot(body.repoRoot);
+
+      if (endpoint === '/api/register-context') {
+        if (body.lsAddress) BRIDGE_ANTIGRAVITY_CTX.lsAddress = String(body.lsAddress).trim();
+        if (body.csrfToken) BRIDGE_ANTIGRAVITY_CTX.csrfToken = String(body.csrfToken).trim();
+        if (body.projectId && targetRoot) {
+          const absR = path.resolve(targetRoot);
+          BRIDGE_ANTIGRAVITY_CTX.projectsByRoot.set(absR, String(body.projectId).trim());
+          try { BRIDGE_ANTIGRAVITY_CTX.projectsByRoot.set(fs.realpathSync(absR), String(body.projectId).trim()); } catch {}
+        }
+        return {
+          status: 200,
+          payload: {
+            ok: true,
+            hasConversationService: Boolean(BRIDGE_ANTIGRAVITY_CTX.lsAddress && BRIDGE_ANTIGRAVITY_CTX.csrfToken),
+            registeredProjects: BRIDGE_ANTIGRAVITY_CTX.projectsByRoot.size
+          }
+        };
+      }
+
+      if (endpoint === '/api/shutdown') {
+        setTimeout(() => {
+          if (activeHostVoiceSession) cleanupHostVoiceSession(activeHostVoiceSession);
+          server.close(() => process.exit(0));
+        }, 30);
+        return { status: 200, payload: { ok: true, shuttingDown: true } };
+      }
+
+      if (endpoint === '/api/voice-transcribe') {
+        const rawB64 = String(body.audioBase64 || '').replace(/^data:[^;]+;base64,/, '');
+        if (!rawB64) return { status: 400, payload: { ok: false, error: 'audioBase64 is required' } };
+        const buf = Buffer.from(rawB64, 'base64');
+        const mimeType = String(body.mimeType || 'audio/webm');
+        const lang = String(body.lang || '');
+        const tr = await transcribeAudioBuffer(buf, mimeType, lang, targetRoot);
+        return { status: 200, payload: { ok: true, transcript: tr.transcript, provider: tr.provider, engine: 'media-recorder' } };
+      }
+
+      if (endpoint === '/api/voice-record/start') {
+        const started = await startHostMicRecording();
+        return { status: 200, payload: started };
+      }
+
+      if (endpoint === '/api/voice-record/stop') {
+        const lang = String(body.lang || '');
+        const stopped = await stopHostMicRecordingAndTranscribe(lang, targetRoot);
+        return { status: stopped.ok ? 200 : 400, payload: stopped };
+      }
+
+      if (endpoint === '/api/voice-record/cancel') {
+        if (activeHostVoiceSession) {
+          cleanupHostVoiceSession(activeHostVoiceSession);
+          activeHostVoiceSession = null;
+        }
+        return { status: 200, payload: { ok: true, cancelled: true } };
+      }
 
       if (endpoint === '/api/clipboard') {
         const text = String(body.text || body.prompt || '');
@@ -3371,53 +6959,247 @@ function startBridgeServer(port = DEFAULT_PORT) {
         return { status: 200, payload: { ok: true, copied } };
       }
 
-      if (endpoint === '/api/kickoff') {
-        const id = String(body.id || '').trim();
-        const prompt = String(body.prompt || (id ? `/backlog-start ${id}` : '')).trim();
-        const copied = prompt ? copyToNativeOsClipboard(prompt) : false;
-
-        if (id) {
-          const data = loadBacklog(targetRoot);
-          const task = data.tasks.find(t => t.id.toLowerCase() === id.toLowerCase());
-          if (task) {
-            if (task.status === 'todo') {
-              task.status = 'in_progress';
-              saveBacklog(data, targetRoot);
-              renderMigrationBoard(data, targetRoot);
-              writeReviewPaneArtifacts(data, targetRoot);
-            }
-            unpackTaskAttachments(task, targetRoot);
-          }
+      if (endpoint === '/api/backlog-add-isolated') {
+        const rawInput = String(body.idea || body.title || '').trim();
+        if (!rawInput) return { status: 400, payload: { ok: false, error: 'Idea text is required' } };
+        const data = loadBacklog(targetRoot, { skipSelfHeal: true });
+        const firstLine = rawInput.split(/\r?\n/)[0].trim();
+        const rawTitle = firstLine.length > 96 ? `${firstLine.slice(0, 93).trim()}...` : firstLine;
+        const explicitType = body.type ? String(body.type).toLowerCase() : '';
+        const isBug = explicitType === 'bug' || /\b(bug|fix|regression|crash|broken|error|fail)\b/i.test(rawInput);
+        const type = explicitType
+          ? (explicitType === 'feat' ? 'feature' : (explicitType === 'fix' ? 'bug' : explicitType))
+          : (isBug ? 'bug' : /\b(ux|ui|kanban|modal|button|layout|css|theme)\b/i.test(rawInput) ? 'ux' : /\b(qa|e2e|test suite|playwright)\b/i.test(rawInput) ? 'qa' : /\b(refactor|cleanup)\b/i.test(rawInput) ? 'refactor' : 'feature');
+        const prioRaw = body.priority ? String(body.priority).toLowerCase() : (/\b(p0|p1|urgent|critical|crash|security|oauth|auth|production)\b/i.test(rawInput) ? 'high' : /\b(typo|copy|spacing|padding|minor|low)\b/i.test(rawInput) ? 'low' : 'medium');
+        const priority = (prioRaw === 'p0' || prioRaw === 'p1' || prioRaw === 'high') ? 'high' : (prioRaw === 'p3' || prioRaw === 'low' ? 'low' : 'medium');
+        const prefix = type === 'bug' ? 'BUG' : 'FEAT';
+        let id = body.id ? String(body.id).trim().toUpperCase() : '';
+        if (!id) {
+          const idRe = new RegExp(`^${prefix}-(\\d+)$`, 'i');
+          const maxNum = (data.tasks || []).reduce((max, t) => {
+            const m = String(t.id || '').match(idRe);
+            return m ? Math.max(max, parseInt(m[1], 10)) : max;
+          }, 100);
+          id = `${prefix}-${maxNum + 1}`;
         }
-        return { status: 200, payload: { ok: true, copied, prompt, id } };
+        const desc = String(body.description || '').trim() || rawInput;
+        const newTask = {
+          id,
+          type,
+          title: rawTitle,
+          status: 'todo',
+          priority,
+          components: Array.isArray(body.components) ? body.components : [],
+          attachments: [],
+          description: desc,
+          spec: desc,
+          acceptanceCriteria: [],
+          createdAt: new Date().toISOString()
+        };
+        autoAnnotateTicket(newTask, targetRoot);
+        stampTaskBranch(newTask, targetRoot);
+        // Strictly isolated: prepend to tasks WITHOUT modifying activePlanTaskIds, any in_progress/ready ticket, or planning artifacts!
+        data.tasks.unshift(newTask);
+        data.lastUpdated = new Date().toISOString();
+        fs.writeFileSync(path.join(targetRoot, 'docs', 'backlog.json'), JSON.stringify(data, null, 2) + '\n', 'utf8');
+        renderMigrationBoard(data, targetRoot);
+        // Refresh docs/backlog.html & <brainDir>/backlog.html ONLY (never touch implementation_plan.md, task.md, or walkthrough.md!)
+        try {
+          const htmlContent = generateReviewArtifactHtml(data, targetRoot);
+          fs.writeFileSync(path.join(targetRoot, 'docs', 'backlog.html'), htmlContent, 'utf8');
+          const brainDirs = findTargetBrainDirs(data, targetRoot);
+          for (const bd of brainDirs) {
+            fs.writeFileSync(path.join(bd, 'backlog.html'), htmlContent, 'utf8');
+          }
+        } catch {}
+        return { status: 200, payload: { ok: true, isolated: true, task: newTask } };
       }
 
-      if (endpoint === '/api/plan') {
+      if (endpoint === '/api/done-residual') {
         const id = String(body.id || '').trim();
-        const prompt = String(body.prompt || (id ? `/backlog-plan ${id}` : '/backlog-plan')).trim();
-        const copied = prompt ? copyToNativeOsClipboard(prompt) : false;
-
+        const residuals = Array.isArray(body.residuals) ? body.residuals : [];
         const data = loadBacklog(targetRoot);
-        if (id) {
-          const task = data.tasks.find(t => t.id.toLowerCase() === id.toLowerCase());
-          if (task) {
-            data.activePlanTaskIds = [task.id];
-            unpackTaskAttachments(task, targetRoot);
-          }
-        }
+        const task = data.tasks.find(t => t.id.toLowerCase() === id.toLowerCase());
+        if (!task) return { status: 404, payload: { ok: false, error: 'Task not found' } };
+        const created = spawnResidualChildTickets(task, residuals, data, targetRoot);
         saveBacklog(data, targetRoot);
         renderMigrationBoard(data, targetRoot);
-        writeReviewPaneArtifacts(data, targetRoot, true);
+        writeReviewPaneArtifacts(data, targetRoot);
+        return { status: 200, payload: { ok: true, id: task.id, createdIds: created.map(c => c.id) } };
+      }
+
+      if (endpoint === '/api/kickoff') {
+        const ids = Array.isArray(body.ids) && body.ids.length > 0
+          ? body.ids.map(x => String(x || '').trim()).filter(Boolean)
+          : String(body.id || '').split(/[\s,]+/).filter(Boolean);
+        const idLabel = ids.join(', ');
+        const prompt = String(body.prompt || (idLabel ? `/backlog-start ${idLabel}` : '')).trim();
+        let firstTitle = '';
+        let data = null;
+
+        if (ids.length > 0) {
+          data = loadBacklog(targetRoot);
+          for (const oneId of ids) {
+            const task = data.tasks.find(t => t.id.toLowerCase() === oneId.toLowerCase());
+            if (!task) continue;
+            if (!firstTitle) firstTitle = task.title || '';
+            if (task.planningLocked || (task.status === 'ready' && task.liveActivity === 'planning')) {
+              return { status: 409, payload: { ok: false, error: `Ticket ${task.id} is locked in READY while planning (BUG-114).` } };
+            }
+            if (task.status === 'done' || task.status === 'in_progress' || task.status === 'testing') {
+              return {
+                status: 409,
+                payload: {
+                  ok: false,
+                  error: `Move ${task.status.toUpperCase()} ticket ${task.id} back to TO DO before coding or re-planning (BUG-115).`
+                }
+              };
+            }
+          }
+        }
+        const dispatchRes = prompt
+          ? await dispatchPromptToAntigravity(prompt, {
+              repoRoot: targetRoot,
+              mode: 'code',
+              ids,
+              title: firstTitle,
+              forceDispatchInTest: Boolean(body._forceDispatchInTest),
+              skipOsascript: Boolean(body._skipOsascript),
+              allowNewConversation: Boolean(body.allowNewConversation)
+            })
+          : { dispatched: false, copied: false, needsAccessibility: false };
+
+        const allowMutation = Boolean(dispatchRes.dispatched || dispatchRes.skipped || !prompt);
+        if (allowMutation && ids.length > 0 && data) {
+          let changed = false;
+          for (const oneId of ids) {
+            const task = data.tasks.find(t => t.id.toLowerCase() === oneId.toLowerCase());
+            if (task && (task.status === 'todo' || task.status === 'ready')) {
+              recordTaskStateTransition(task, 'in_progress', 'coding');
+              changed = true;
+              unpackTaskAttachments(task, targetRoot);
+            }
+          }
+          if (changed) {
+            saveBacklog(data, targetRoot);
+            renderMigrationBoard(data, targetRoot);
+            writeReviewPaneArtifacts(data, targetRoot);
+          }
+        }
         return {
           status: 200,
           payload: {
             ok: true,
-            copied,
+            copied: Boolean(dispatchRes.copied),
+            dispatched: Boolean(dispatchRes.dispatched),
+            skipped: Boolean(dispatchRes.skipped),
+            revertedStatus: !allowMutation,
+            method: dispatchRes.method || '',
+            conversationId: dispatchRes.conversationId || '',
+            needsAccessibility: Boolean(dispatchRes.needsAccessibility),
+            dispatchError: dispatchRes.error || '',
             prompt,
-            id,
+            id: ids[0] || '',
+            ids
+          }
+        };
+      }
+
+      if (endpoint === '/api/plan') {
+        const ids = Array.isArray(body.ids) && body.ids.length > 0
+          ? body.ids.map(x => String(x || '').trim()).filter(Boolean)
+          : String(body.id || '').split(/[\s,]+/).filter(Boolean);
+        const idLabel = ids.join(', ');
+        const prompt = String(body.prompt || (idLabel ? `/backlog-plan ${idLabel}` : '/backlog-plan')).trim();
+
+        const data = loadBacklog(targetRoot);
+        let firstTitle = '';
+        if (ids.length > 0) {
+          for (const oneId of ids) {
+            const task = data.tasks.find(t => t.id.toLowerCase() === oneId.toLowerCase());
+            if (!task) continue;
+            if (!firstTitle) firstTitle = task.title || '';
+            if (task.status === 'done' || task.status === 'in_progress' || task.status === 'testing') {
+              return {
+                status: 409,
+                payload: {
+                  ok: false,
+                  error: `Move ${task.status.toUpperCase()} ticket ${task.id} back to TO DO before re-planning (BUG-115).`
+                }
+              };
+            }
+          }
+        }
+        const dispatchRes = prompt
+          ? await dispatchPromptToAntigravity(prompt, {
+              repoRoot: targetRoot,
+              mode: 'plan',
+              ids,
+              title: firstTitle,
+              forceDispatchInTest: Boolean(body._forceDispatchInTest),
+              skipOsascript: Boolean(body._skipOsascript),
+              allowNewConversation: Boolean(body.allowNewConversation)
+            })
+          : { dispatched: false, copied: false, needsAccessibility: false };
+
+        const allowLock = Boolean(dispatchRes.dispatched || dispatchRes.skipped || !prompt);
+        if (allowLock) {
+          if (ids.length > 0) {
+            const matchedCanonicalIds = [];
+            for (const oneId of ids) {
+              const task = data.tasks.find(t => t.id.toLowerCase() === oneId.toLowerCase());
+              if (task) {
+                if (task.status === 'todo' || task.status === 'ready') {
+                  recordTaskStateTransition(task, 'ready', 'planning');
+                }
+                matchedCanonicalIds.push(task.id);
+                unpackTaskAttachments(task, targetRoot);
+              }
+            }
+            if (matchedCanonicalIds.length > 0) {
+              data.activePlanTaskIds = matchedCanonicalIds;
+            }
+          }
+          saveBacklog(data, targetRoot);
+          renderMigrationBoard(data, targetRoot);
+          writeReviewPaneArtifacts(data, targetRoot, true);
+        }
+        return {
+          status: 200,
+          payload: {
+            ok: true,
+            copied: Boolean(dispatchRes.copied),
+            dispatched: Boolean(dispatchRes.dispatched),
+            skipped: Boolean(dispatchRes.skipped),
+            revertedLock: !allowLock,
+            method: dispatchRes.method || '',
+            conversationId: dispatchRes.conversationId || '',
+            needsAccessibility: Boolean(dispatchRes.needsAccessibility),
+            dispatchError: dispatchRes.error || '',
+            prompt,
+            id: ids[0] || '',
+            ids,
             planPath: path.join(targetRoot, 'docs', 'planning', 'implementation_plan.md')
           }
         };
+      }
+
+      if (endpoint === '/api/unlock-plan') {
+        const id = String(body.id || '').trim();
+        const data = loadBacklog(targetRoot);
+        const task = data.tasks.find(t => t.id.toLowerCase() === id.toLowerCase());
+        if (!task) {
+          return { status: 404, payload: { ok: false, error: 'Task not found' } };
+        }
+        recordTaskStateTransition(task, 'todo', null);
+        delete task.waitingOn;
+        if (Array.isArray(data.activePlanTaskIds)) {
+          data.activePlanTaskIds = data.activePlanTaskIds.filter(aid => String(aid).toLowerCase() !== task.id.toLowerCase());
+        }
+        saveBacklog(data, targetRoot);
+        renderMigrationBoard(data, targetRoot);
+        writeReviewPaneArtifacts(data, targetRoot);
+        return { status: 200, payload: { ok: true, id: task.id, status: task.status } };
       }
 
       if (endpoint === '/api/status') {
@@ -3428,13 +7210,24 @@ function startBridgeServer(port = DEFAULT_PORT) {
         if (!task) {
           return { status: 404, payload: { ok: false, error: 'Task not found' } };
         }
-        task.status = newStatus;
-        if (newStatus === 'done' && !task.completedAt) {
-          task.completedAt = new Date().toISOString();
+        if ((task.planningLocked || (task.status === 'ready' && task.liveActivity === 'planning')) && newStatus !== 'todo') {
+          return { status: 409, payload: { ok: false, error: `Ticket ${task.id} is locked in READY while planning (BUG-114)` } };
         }
-        if (newStatus === 'in_progress') {
-          ensureTaskActionItems(task);
-          unpackTaskAttachments(task, targetRoot);
+        if (newStatus === 'todo') {
+          recordTaskStateTransition(task, 'todo', null);
+          delete task.waitingOn;
+        } else {
+          task.status = newStatus;
+          if (newStatus === 'ready' && !task.plannedAt) {
+            task.plannedAt = new Date().toISOString();
+          }
+          if (newStatus === 'done' && !task.completedAt) {
+            task.completedAt = new Date().toISOString();
+          }
+          if (newStatus === 'in_progress') {
+            ensureTaskActionItems(task);
+            unpackTaskAttachments(task, targetRoot);
+          }
         }
         saveBacklog(data, targetRoot);
         renderMigrationBoard(data, targetRoot);
@@ -3449,13 +7242,23 @@ function startBridgeServer(port = DEFAULT_PORT) {
         if (movedId && newStatus) {
           const movedTask = data.tasks.find(t => t.id.toLowerCase() === movedId.toLowerCase());
           if (movedTask) {
-            movedTask.status = newStatus;
-            if (newStatus === 'done' && !movedTask.completedAt) {
-              movedTask.completedAt = new Date().toISOString();
+            if ((movedTask.planningLocked || (movedTask.status === 'ready' && movedTask.liveActivity === 'planning')) && newStatus !== 'todo') {
+              return { status: 409, payload: { ok: false, error: `Ticket ${movedTask.id} is locked in READY while planning (BUG-114)` } };
             }
-            if (newStatus === 'in_progress') {
-              ensureTaskActionItems(movedTask);
-              unpackTaskAttachments(movedTask, targetRoot);
+            if (newStatus === 'todo') {
+              recordTaskStateTransition(movedTask, 'todo', null);
+              delete movedTask.waitingOn;
+            } else {
+              movedTask.status = newStatus;
+              if (newStatus === 'done') {
+                delete movedTask.liveActivity;
+                delete movedTask.planningLocked;
+                if (!movedTask.completedAt) movedTask.completedAt = new Date().toISOString();
+              }
+              if (newStatus === 'in_progress') {
+                ensureTaskActionItems(movedTask);
+                unpackTaskAttachments(movedTask, targetRoot);
+              }
             }
           }
         }
@@ -3493,6 +7296,7 @@ function startBridgeServer(port = DEFAULT_PORT) {
         if (Array.isArray(body.actionItems)) {
           task.actionItems = body.actionItems.map((item, idx) => ({
             id: String(item.id || `${task.id}-ACT-${idx + 1}`),
+            ...(item.childTicketId ? { childTicketId: String(item.childTicketId) } : {}),
             text: String(item.text || '').trim(),
             owner: item.owner === 'user' ? 'user' : 'antigravity',
             done: Boolean(item.done)
@@ -3532,6 +7336,7 @@ function startBridgeServer(port = DEFAULT_PORT) {
             acceptanceCriteria: Array.isArray(t.acceptanceCriteria) ? t.acceptanceCriteria : []
           };
           data.tasks.unshift(createdTask);
+          autoAnnotateTicket(createdTask, targetRoot);
           if (createdTask.attachments.length > 0) {
             unpackTaskAttachments(createdTask, targetRoot);
           }
@@ -3598,18 +7403,20 @@ function startBridgeServer(port = DEFAULT_PORT) {
     };
 
     if (req.method === 'GET' && url.pathname === '/api/trigger') {
-      try {
-        const endpoint = url.searchParams.get('endpoint') || '/api/kickoff';
-        const body = JSON.parse(url.searchParams.get('data') || '{}');
-        executeBridgeAction(endpoint, body);
-      } catch {}
-      const pixel = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
-      res.writeHead(200, {
-        'Content-Type': 'image/gif',
-        'Access-Control-Allow-Origin': '*',
-        'Cache-Control': 'no-store'
-      });
-      res.end(pixel);
+      (async () => {
+        try {
+          const endpoint = url.searchParams.get('endpoint') || '/api/kickoff';
+          const body = JSON.parse(url.searchParams.get('data') || '{}');
+          await executeBridgeAction(endpoint, body);
+        } catch {}
+        const pixel = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
+        res.writeHead(200, {
+          'Content-Type': 'image/gif',
+          'Access-Control-Allow-Origin': '*',
+          'Cache-Control': 'no-store'
+        });
+        res.end(pixel);
+      })();
       return;
     }
 
@@ -3619,10 +7426,10 @@ function startBridgeServer(port = DEFAULT_PORT) {
         rawBody += chunk;
         if (rawBody.length > 50 * 1024 * 1024) req.destroy();
       });
-      req.on('end', () => {
+      req.on('end', async () => {
         try {
           const body = rawBody ? JSON.parse(rawBody) : {};
-          const result = executeBridgeAction(url.pathname, body);
+          const result = await executeBridgeAction(url.pathname, body);
           sendJson(res, result.status, result.payload);
         } catch (err) {
           sendJson(res, 500, { ok: false, error: err.message });
@@ -3726,17 +7533,76 @@ function main() {
     return;
   }
 
-  const data = loadBacklog();
+  const data = loadBacklog(REPO_ROOT, { skipSelfHeal: command === 'add-isolated' });
+
+  if (command === 'children') {
+    const showAllBranches = args.includes('--all-branches');
+    const openOnly = args.includes('--open-only');
+    const asJson = args.includes('--json');
+    const parentIdArg = args.slice(1).find(a => !a.startsWith('--')) || null;
+    const displayProject = getDisplayProjectName(data);
+    const branchCtx = detectGitWorktreeContext(REPO_ROOT);
+    const scopedTasks = showAllBranches ? (data.tasks || []) : (data.tasks || []).filter(t => isTaskVisibleInBranch(t, branchCtx));
+    const result = getChildrenOfIncompleteParents(scopedTasks, { parentId: parentIdArg, openOnly });
+
+    if (asJson) {
+      console.log(JSON.stringify({
+        project: data.project || displayProject,
+        branch: branchCtx.branch,
+        parentId: parentIdArg,
+        openOnly,
+        parentCount: result.parents.length,
+        count: result.children.length,
+        parents: result.parents,
+        children: result.children
+      }, null, 2));
+      return;
+    }
+
+    console.log(`\n🧩 ${displayProject} — Children of Non-Completed Parent Tickets (${result.children.length} child ticket(s) across ${result.parents.length} parent(s)):`);
+    console.log('='.repeat(70));
+    if (result.parents.length === 0) {
+      if (parentIdArg) {
+        const matched = scopedTasks.find(t => String(t.id || '').toUpperCase() === String(parentIdArg).toUpperCase());
+        if (matched && matched.status === 'done') {
+          console.log(`ℹ️  Parent ticket [${matched.id}] is already COMPLETED (done) — excluded.`);
+        } else {
+          console.log(`ℹ️  No non-completed parent ticket matching "${parentIdArg}" found in current scope.`);
+        }
+      } else {
+        console.log('ℹ️  No child tickets found under non-completed parent tickets.');
+      }
+    } else {
+      for (const { parent, children } of result.parents) {
+        const pIcon = parent.status === 'in_progress' ? '⚡' : parent.status === 'ready' ? '📐' : parent.status === 'testing' ? '🧪' : '📋';
+        console.log(`${pIcon} [${parent.id}] (${String(parent.status || 'todo').toUpperCase()}) ${parent.title}`);
+        if (children.length === 0) {
+          console.log('   └─ (no matching child tickets)');
+        } else {
+          for (const c of children) {
+            const cIcon = c.status === 'done' ? '✅' : c.status === 'in_progress' ? '⚡' : c.status === 'ready' ? '📐' : c.status === 'testing' ? '🧪' : '📋';
+            console.log(`   └─ ${cIcon} [${c.id}] (${String(c.status || 'todo').toUpperCase()} · ${String(c.priority || 'med').toUpperCase()}) ${c.title}`);
+          }
+        }
+      }
+    }
+    console.log('='.repeat(70) + '\n');
+    return;
+  }
 
   if (command === 'list') {
-    const filter = args[1] || 'all';
+    const showAllBranches = args.includes('--all-branches');
+    const filter = args.slice(1).find(a => !a.startsWith('--')) || 'all';
     const displayProject = getDisplayProjectName(data);
-    console.log(`\n📋 ${displayProject} Local Backlog (${data.tasks.length} total tasks):`);
+    const branchCtx = detectGitWorktreeContext(REPO_ROOT);
+    const scopedTasks = showAllBranches ? data.tasks : data.tasks.filter(t => isTaskVisibleInBranch(t, branchCtx));
+    console.log(`\n📋 ${displayProject} Local Backlog — 🌿 Branch: ${branchCtx.branch}${branchCtx.isLinkedWorktree ? ' (Worktree Isolated)' : ''} (${scopedTasks.length}/${data.tasks.length} tasks):`);
     console.log('='.repeat(70));
 
-    const filtered = data.tasks.filter(t => {
+    const filtered = scopedTasks.filter(t => {
       if (filter === 'all') return true;
       if (filter === 'todo') return t.status === 'todo';
+      if (filter === 'ready') return t.status === 'ready';
       if (filter === 'in_progress') return t.status === 'in_progress' || t.status === 'testing';
       if (filter === 'done') return t.status === 'done';
       if (filter === 'high') return t.priority === 'high';
@@ -3744,9 +7610,18 @@ function main() {
     });
 
     for (const t of filtered) {
-      const statusIcon = t.status === 'done' ? '✅' : t.status === 'in_progress' ? '⚡' : t.status === 'testing' ? '🧪' : '📋';
+      const statusIcon = t.status === 'done' ? '✅' : t.status === 'in_progress' ? '⚡' : t.status === 'ready' ? '📐' : t.status === 'testing' ? '🧪' : '📋';
       const prio = (t.priority || 'med').toUpperCase().padEnd(6);
       console.log(`${statusIcon} [${t.id}] (${prio}) ${t.title}`);
+      if (t.parentId) {
+        console.log(`   └─ ↳ Parent: [${t.parentId}]`);
+      }
+      if (t.status !== 'done') {
+        const directChildren = scopedTasks.filter(c => String(c.parentId || '').toUpperCase() === String(t.id || '').toUpperCase());
+        if (directChildren.length > 0) {
+          console.log(`   └─ 🧩 Children (${directChildren.length}): ${directChildren.map(c => `[${c.id}:${c.status}]`).join(', ')}`);
+        }
+      }
       if (t.components && t.components.length > 0) {
         console.log(`   └─ Components: ${t.components.join(', ')}`);
       }
@@ -3767,6 +7642,68 @@ function main() {
     }
     console.log('='.repeat(70));
     console.log(`💡 To kickoff a task with 0 token waste: npm run backlog prompt <ID>\n`);
+    return;
+  }
+
+  if (command === 'add-isolated') {
+    let rawTitle = '';
+    let desc = '';
+    let rawType = 'feature';
+    let rawPrio = 'medium';
+    let explicitId = '';
+    for (let i = 1; i < args.length; i++) {
+      if (args[i] === '--id' && args[i + 1]) explicitId = args[++i];
+      else if (args[i] === '--type' && args[i + 1]) rawType = args[++i];
+      else if (args[i] === '--priority' && args[i + 1]) rawPrio = args[++i];
+      else if ((args[i] === '--desc' || args[i] === '--description') && args[i + 1]) desc = args[++i];
+      else if (!args[i].startsWith('--') && !rawTitle) rawTitle = args[i];
+    }
+    if (!rawTitle) {
+      console.error('❌ Usage: npm run backlog add-isolated "<idea title>" [--desc "<notes>"] [--type <feature|bug|ux|qa|refactor>] [--priority <high|medium|low>]');
+      process.exit(1);
+    }
+    const isBug = rawType === 'bug' || /\b(bug|fix|regression|crash|broken)\b/i.test(rawTitle);
+    const type = rawType === 'feat' ? 'feature' : (rawType === 'fix' ? 'bug' : (isBug && rawType === 'feature' ? 'bug' : rawType));
+    const prioNorm = String(rawPrio || 'medium').toLowerCase();
+    const priority = (prioNorm === 'p0' || prioNorm === 'p1' || prioNorm === 'high') ? 'high' : (prioNorm === 'p3' || prioNorm === 'low' ? 'low' : 'medium');
+    const prefix = type === 'bug' ? 'BUG' : 'FEAT';
+    let id = explicitId ? explicitId.toUpperCase() : '';
+    if (!id) {
+      const idRe = new RegExp(`^${prefix}-(\\d+)$`, 'i');
+      const maxNum = (data.tasks || []).reduce((max, t) => {
+        const m = String(t.id || '').match(idRe);
+        return m ? Math.max(max, parseInt(m[1], 10)) : max;
+      }, 100);
+      id = `${prefix}-${maxNum + 1}`;
+    }
+    const newTask = {
+      id,
+      type,
+      title: rawTitle,
+      status: 'todo',
+      priority,
+      components: [],
+      attachments: [],
+      description: desc || rawTitle,
+      spec: desc || rawTitle,
+      acceptanceCriteria: [],
+      createdAt: new Date().toISOString()
+    };
+    autoAnnotateTicket(newTask, REPO_ROOT);
+    stampTaskBranch(newTask, REPO_ROOT);
+    data.tasks.unshift(newTask);
+    data.lastUpdated = new Date().toISOString();
+    fs.writeFileSync(path.join(REPO_ROOT, 'docs', 'backlog.json'), JSON.stringify(data, null, 2) + '\n', 'utf8');
+    renderMigrationBoard(data, REPO_ROOT);
+    try {
+      const htmlContent = generateReviewArtifactHtml(data, REPO_ROOT);
+      fs.writeFileSync(path.join(REPO_ROOT, 'docs', 'backlog.html'), htmlContent, 'utf8');
+      const brainDirs = findTargetBrainDirs(data, REPO_ROOT);
+      for (const bd of brainDirs) {
+        fs.writeFileSync(path.join(bd, 'backlog.html'), htmlContent, 'utf8');
+      }
+    } catch {}
+    console.log(`\n🛡️  ISOLATED TO DO CAPTURE: Added [${newTask.id}] "${newTask.title}" (0 tokens · active WIP & planning artifacts untouched)\n`);
     return;
   }
 
@@ -3845,6 +7782,9 @@ function main() {
       data.tasks.push(newTask);
     }
 
+    autoAnnotateTicket(newTask, REPO_ROOT);
+    stampTaskBranch(newTask, REPO_ROOT);
+
     if (rawAttachments.length > 0) {
       attachFilesToTask(newTask, rawAttachments, REPO_ROOT, true);
     }
@@ -3918,7 +7858,7 @@ function main() {
     const id = args[1];
     const newStatus = args[2];
     if (!id || !newStatus) {
-      console.error('❌ Usage: npm run backlog status <id> <todo|in_progress|testing|done>');
+      console.error('❌ Usage: npm run backlog status <id> <todo|ready|in_progress|testing|done>');
       process.exit(1);
     }
 
@@ -3929,6 +7869,9 @@ function main() {
     }
 
     task.status = newStatus.toLowerCase();
+    if (task.status === 'ready' && !task.plannedAt) {
+      task.plannedAt = new Date().toISOString();
+    }
     saveBacklog(data);
     renderMigrationBoard(data);
     writeReviewPaneArtifacts(data);
@@ -3939,6 +7882,37 @@ function main() {
       const manifest = unpackTaskAttachments(task, REPO_ROOT);
       printUnpackedManifest(manifest, REPO_ROOT);
     }
+    return;
+  }
+
+  if (command === 'ready') {
+    const rawIds = args.slice(1).join(' ').split(/[\s,]+/).filter(Boolean);
+    if (rawIds.length === 0) {
+      console.error('❌ Usage: npm run backlog ready <id> [, <id2> ...]');
+      process.exit(1);
+    }
+    const matchedTasks = [];
+    for (const rawId of rawIds) {
+      const task = data.tasks.find(t => t.id.toLowerCase() === rawId.toLowerCase());
+      if (task) {
+        task.status = 'ready';
+        if (!task.plannedAt) task.plannedAt = new Date().toISOString();
+        matchedTasks.push(task);
+      } else {
+        console.warn(`⚠️  Task ${rawId} not found in backlog.`);
+      }
+    }
+    if (matchedTasks.length === 0) {
+      console.error('❌ No matching tasks found.');
+      process.exit(1);
+    }
+    saveBacklog(data);
+    renderMigrationBoard(data);
+    writeReviewPaneArtifacts(data);
+    ensureDaemonRunning();
+    const idList = matchedTasks.map(t => t.id).join(', ');
+    console.log(`\n📐 Moved [${idList}] to READY (Planned)!`);
+    console.log(`💰 Save Credits Tip: Switch your AGY model picker DOWN to Gemini 4 Neon (Med) or Claude Sonnet 5.5 (Med), then run: /effort medium /backlog-start ${idList}\n`);
     return;
   }
 
@@ -3955,7 +7929,7 @@ function main() {
       process.exit(1);
     }
     const task = data.tasks[idx];
-    const colOf = (t) => (t.status === 'done' ? 'done' : (t.status === 'in_progress' || t.status === 'testing') ? 'in_progress' : 'todo');
+    const colOf = (t) => (t.status === 'done' ? 'done' : (t.status === 'in_progress' || t.status === 'testing') ? 'in_progress' : t.status === 'ready' ? 'ready' : 'todo');
     const colKey = colOf(task);
     if (!data.meta) data.meta = {};
     if (!data.meta.columnSorts) data.meta.columnSorts = {};
@@ -4009,11 +7983,11 @@ function main() {
       : 'newest';
 
     if (!data.meta) data.meta = {};
-    if (!data.meta.columnSorts) data.meta.columnSorts = { todo: 'custom', in_progress: 'custom', done: 'custom' };
+    if (!data.meta.columnSorts) data.meta.columnSorts = { todo: 'custom', ready: 'custom', in_progress: 'custom', done: 'custom' };
 
-    const cols = colArg === 'all' ? ['todo', 'in_progress', 'done'] : [colArg === 'inprogress' ? 'in_progress' : colArg];
+    const cols = colArg === 'all' ? ['todo', 'ready', 'in_progress', 'done'] : [colArg === 'inprogress' ? 'in_progress' : colArg];
     for (const c of cols) {
-      if (['todo', 'in_progress', 'done'].includes(c)) {
+      if (['todo', 'ready', 'in_progress', 'done'].includes(c)) {
         data.meta.columnSorts[c] = mode;
       }
     }
@@ -4037,7 +8011,8 @@ function main() {
     for (const rawId of rawIds) {
       const task = data.tasks.find(t => t.id.toLowerCase() === rawId.toLowerCase());
       if (task) {
-        task.status = 'in_progress';
+        recordTaskStateTransition(task, 'in_progress', 'coding');
+        stampTaskBranch(task, REPO_ROOT);
         matchedTasks.push(task);
       } else {
         console.warn(`⚠️  Task ${rawId} not found in backlog.`);
@@ -4071,25 +8046,59 @@ function main() {
   }
 
   if (command === 'done') {
-    const rawIds = args.slice(1).join(' ').split(/[\s,]+/).filter(Boolean);
+    const forceComplete = args.includes('--force');
+    let residualRaw = '';
+    const rawIdArgs = [];
+    for (let i = 1; i < args.length; i++) {
+      if ((args[i] === '--residual' || args[i] === '--remaining') && args[i + 1]) {
+        residualRaw = args[++i];
+      } else if (args[i] === '--force') {
+        // handled above
+      } else if (!args[i].startsWith('--')) {
+        rawIdArgs.push(args[i]);
+      }
+    }
+    const rawIds = rawIdArgs.join(' ').split(/[\s,]+/).filter(Boolean);
     if (rawIds.length === 0) {
-      console.error('❌ Usage: npm run backlog done <id> [, <id2> ...]');
+      console.error('❌ Usage: npm run backlog done <id> [, <id2> ...] [--residual "Task A|Task B"] [--force]');
       process.exit(1);
     }
 
+    const explicitResiduals = residualRaw
+      ? residualRaw.split('|').map(s => s.trim()).filter(Boolean)
+      : [];
+
     const matchedTasks = [];
+    const residualResults = [];
+    const rolledUpParents = [];
+
     for (const rawId of rawIds) {
       const task = data.tasks.find(t => t.id.toLowerCase() === rawId.toLowerCase());
-      if (task) {
-        task.status = 'done';
-        task.completedAt = new Date().toISOString();
+      if (!task) {
+        console.warn(`⚠️  Task ${rawId} not found in backlog.`);
+        continue;
+      }
+      stampTaskBranch(task, REPO_ROOT);
+
+      // Check for explicit --residual items OR pending unchecked actionItems on non-child tickets (unless --force)
+      const pendingActionTexts = (!forceComplete && !task.isResidualChild && !task.isActionChild && Array.isArray(task.actionItems))
+        ? task.actionItems.filter(item => !item.done && item.owner === 'user' && !item.childTicketId).map(item => item.text)
+        : [];
+      const residualsToSpawn = explicitResiduals.length > 0 ? explicitResiduals : pendingActionTexts;
+
+      if (residualsToSpawn.length > 0 && !forceComplete) {
+        const spawned = spawnResidualChildTickets(task, residualsToSpawn, data, REPO_ROOT);
+        residualResults.push({ parent: task, children: spawned });
+        matchedTasks.push(task);
+      } else {
+        recordTaskStateTransition(task, 'done', null);
         if (Array.isArray(task.actionItems)) {
           task.actionItems.forEach(item => { item.done = true; });
         }
         delete task.waitingOn;
         matchedTasks.push(task);
-      } else {
-        console.warn(`⚠️  Task ${rawId} not found in backlog.`);
+        const rolledParent = rollupParentIfAllChildrenDone(task, data);
+        if (rolledParent) rolledUpParents.push(rolledParent);
       }
     }
 
@@ -4098,10 +8107,14 @@ function main() {
       process.exit(1);
     }
 
-    if (Array.isArray(data.activePlanTaskIds)) {
-      data.activePlanTaskIds = data.activePlanTaskIds.filter(
-        activeId => !matchedTasks.some(t => t.id.toLowerCase() === String(activeId).toLowerCase())
-      );
+    if (Array.isArray(data.activePlanTaskIds) && data.activePlanTaskIds.length > 0) {
+      const allActivePlanDone = data.activePlanTaskIds.every(activeId => {
+        const t = data.tasks.find(x => String(x.id).toLowerCase() === String(activeId).toLowerCase());
+        return !t || t.status === 'done';
+      });
+      if (allActivePlanDone) {
+        data.activePlanTaskIds = [];
+      }
     }
 
     saveBacklog(data);
@@ -4115,9 +8128,20 @@ function main() {
     } catch {}
     ensureDaemonRunning();
 
-    const idList = matchedTasks.map(t => t.id).join(', ');
-    console.log(`\n✅ Task(s) [${idList}] marked COMPLETED (DONE)!`);
-    console.log(`💡 Next step: Run /update-memory to close the memory cycle and commit.\n`);
+    if (residualResults.length > 0) {
+      for (const rr of residualResults) {
+        console.log(`\n🧩 [${rr.parent.id}] Main work done with residual tasks -> Kept [${rr.parent.id}] in IN PROGRESS (collapsed) and created open child ticket(s): ${rr.children.map(c => c.id).join(', ')}`);
+      }
+    }
+    const fullyDone = matchedTasks.filter(t => t.status === 'done');
+    if (fullyDone.length > 0) {
+      const idList = fullyDone.map(t => t.id).join(', ');
+      console.log(`\n✅ Task(s) [${idList}] marked COMPLETED (DONE)!`);
+      if (rolledUpParents.length > 0) {
+        console.log(`🎉 All residual children completed — auto-completed parent ticket(s): ${rolledUpParents.map(p => `[${p.id}]`).join(', ')}`);
+      }
+      console.log(`💡 Next step: Run /update-memory to close the memory cycle and commit.\n`);
+    }
     return;
   }
 
@@ -4242,59 +8266,12 @@ function main() {
     };
 
     const splitParentIntoSubtasks = (parentTask, subSpecs) => {
-      const createdChildren = [];
-      const prefix = String(parentTask.id).startsWith('BUG-') ? 'BUG' : 'FEAT';
-      ensureTaskActionItems(parentTask);
-      for (const specItem of subSpecs) {
-        const subTitle = typeof specItem === 'string' ? specItem.trim() : String(specItem.title || '').trim();
-        if (!subTitle) continue;
-        const existingChild = data.tasks.find(
-          t => t.parentId === parentTask.id && t.title.toLowerCase() === subTitle.toLowerCase()
-        );
-        if (existingChild) {
-          createdChildren.push(existingChild);
-          continue;
-        }
-        const childId = (typeof specItem === 'object' && specItem.id && !data.tasks.some(t => t.id.toLowerCase() === specItem.id.toLowerCase()))
-          ? specItem.id.toUpperCase()
-          : nextSeqId(prefix);
-        const childComps = (typeof specItem === 'object' && Array.isArray(specItem.components) && specItem.components.length > 0)
-          ? specItem.components
-          : parentTask.components || [];
-        const childDesc = (typeof specItem === 'object' && specItem.description)
-          ? specItem.description
-          : `Sub-ticket split from [${parentTask.id}] ${parentTask.title}: ${subTitle}`;
-        const childTask = {
-          id: childId,
-          parentId: parentTask.id,
-          type: parentTask.type || newType,
-          title: subTitle,
-          status: 'todo',
-          priority: parentTask.priority || newPriority,
-          components: childComps,
-          attachments: [],
-          description: childDesc,
-          spec: childDesc,
-          acceptanceCriteria: [
-            `Complete implementation for ${subTitle}`,
-            `Verify deterministic tests and lint checks for [${childId}]`
-          ]
-        };
-        ensureTaskActionItems(childTask);
-        data.tasks.push(childTask);
-        createdChildren.push(childTask);
-
-        const linkText = `[${childId}] ${subTitle}`;
-        if (!parentTask.actionItems.some(a => a.text.includes(childId))) {
-          parentTask.actionItems.push({
-            id: `${parentTask.id}-ACT-${parentTask.actionItems.length + 1}`,
-            text: linkText,
-            owner: 'antigravity',
-            done: false
-          });
-        }
-      }
-      return createdChildren;
+      const normalizedParentType = parentTask.type === 'feat' ? 'feature' : (parentTask.type === 'fix' ? 'bug' : (parentTask.type || newType));
+      return spawnActionChildTickets(parentTask, subSpecs, data, REPO_ROOT, {
+        defaultStatus: (parentTask.status === 'in_progress' || parentTask.status === 'testing') ? 'in_progress' : 'ready',
+        type: normalizedParentType,
+        priority: parentTask.priority || newPriority
+      });
     };
 
     const matchedTasks = [];
@@ -4303,18 +8280,21 @@ function main() {
     if (hasFromPlan) {
       let planFile = explicitPlanPath ? resolveAttachmentPath(explicitPlanPath, REPO_ROOT) : '';
       if (!planFile || !fs.existsSync(planFile)) {
-        const brainDirs = findWorkspaceBrainDirs(REPO_ROOT);
+        const brainDirs = findTargetBrainDirs(data, REPO_ROOT);
         const brainCandidate = brainDirs.length > 0 ? path.join(brainDirs[0], 'implementation_plan.md') : '';
         const wsCandidate = path.join(REPO_ROOT, 'docs', 'planning', 'implementation_plan.md');
-        if (brainCandidate && fs.existsSync(brainCandidate)) planFile = brainCandidate;
-        else if (fs.existsSync(wsCandidate)) planFile = wsCandidate;
+        const candidates = [brainCandidate, wsCandidate].filter(p => p && fs.existsSync(p));
+        candidates.sort((a, b) => {
+          try { return fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs; } catch { return 0; }
+        });
+        if (candidates.length > 0) planFile = candidates[0];
       }
 
       if (planFile && fs.existsSync(planFile)) {
         const planRaw = fs.readFileSync(planFile, 'utf8');
         const h1Match = planRaw.match(/^#\s+([^\n]+)/m);
         let rawPlanTitle = h1Match ? h1Match[1].replace(/^Implementation Plan\s*[—:-]\s*/i, '').replace(/`/g, '').trim() : 'Planned Implementation';
-        const goalSecMatch = planRaw.match(/^##\s+(?:1\.\s+)?Goal Description\s*\r?\n([\s\S]*?)(?=\r?\n##\s+|\r?\n---\s*$|$)/im);
+        const goalSecMatch = planRaw.match(/^##\s+(?:1\.\s+)?Goal Description\s*\r?\n([\s\S]*?)(?=\r?\n##\s+|\r?\n---\s*(?:\r?\n|(?![\s\S]))|(?![\s\S]))/im);
         const goalText = goalSecMatch
           ? goalSecMatch[1].split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('>') && !l.startsWith('<!--')).join(' ').slice(0, 320)
           : rawPlanTitle;
@@ -4332,10 +8312,10 @@ function main() {
         const parsedComponents = Array.from(fileMatches).slice(0, 15);
 
         // Extract ### subsections under ## Proposed Changes
-        const propSecMatch = planRaw.match(/^##\s+(?:3\.\s+)?Proposed Changes\s*\r?\n([\s\S]*?)(?=\r?\n##\s+(?:4\.\s+)?Verification Plan|\r?\n##\s+|\s*$)/im);
+        const propSecMatch = planRaw.match(/^##\s+(?:3\.\s+)?Proposed Changes\s*\r?\n([\s\S]*?)(?=\r?\n##\s+(?:4\.\s+)?Verification Plan|\r?\n##\s+|\r?\n---\s*(?:\r?\n|(?![\s\S]))|(?![\s\S]))/im);
         const propBody = propSecMatch ? propSecMatch[1] : '';
         const subSections = [];
-        const h3Re = /^###\s+(?:\d+\.\s*)?([^\n]+)\r?\n([\s\S]*?)(?=^###\s+|$)/gm;
+        const h3Re = /^###\s+(?:\d+\.\s*)?([^\n]+)\r?\n([\s\S]*?)(?=^###\s+|(?![\s\S]))/gm;
         let sm;
         while ((sm = h3Re.exec(propBody)) !== null) {
           const secHeading = sm[1].replace(/`/g, '').trim();
@@ -4349,17 +8329,17 @@ function main() {
               if (!secFiles.includes(relP)) secFiles.push(relP);
             }
           }
-          const explicitIdMatch = secHeading.match(/\b((?:FEAT|BUG|QA|REFACTOR)-\d+)\b/i);
+          const explicitIdMatch = secHeading.match(/\b((?:FEAT|BUG|QA|REFACTOR)-\d+(?:-ACT-\d+)?)\b/i);
           subSections.push({
             id: explicitIdMatch ? explicitIdMatch[1].toUpperCase() : null,
-            title: secHeading.replace(/^\[?(?:FEAT|BUG|QA|REFACTOR)-\d+\]?\s*[:—-]?\s*/i, '').trim() || secHeading,
+            title: secHeading.replace(/^\[?(?:FEAT|BUG|QA|REFACTOR)-\d+(?:-ACT-\d+)?\]?\s*[:—-]?\s*/i, '').trim() || secHeading,
             components: secFiles,
             description: secBody.split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('####') && !l.startsWith('---')).join(' ').slice(0, 220)
           });
         }
 
         // Determine if an open ticket already matches
-        const idInTitle = rawPlanTitle.match(/\b((?:FEAT|BUG|QA|REFACTOR)-\d+)\b/i);
+        const idInTitle = rawPlanTitle.match(/\b((?:FEAT|BUG|QA|REFACTOR)-\d+(?:-ACT-\d+)?)\b/i);
         let primaryTask = null;
         if (idInTitle) {
           const candidate = data.tasks.find(t => t.id.toLowerCase() === idInTitle[1].toLowerCase());
@@ -4368,7 +8348,7 @@ function main() {
           }
         }
         if (!primaryTask) {
-          const cleanTitle = rawPlanTitle.replace(/^\[?(?:FEAT|BUG|QA|REFACTOR)-\d+\]?\s*(?:Enhancement)?\s*[:—-]?\s*/i, '').trim() || rawPlanTitle;
+          const cleanTitle = rawPlanTitle.replace(/^\[?(?:FEAT|BUG|QA|REFACTOR)-\d+(?:-ACT-\d+)?\]?\s*(?:Enhancement)?\s*[:—-]?\s*/i, '').trim() || rawPlanTitle;
           primaryTask = data.tasks.find(t => t.status !== 'done' && t.title.toLowerCase() === cleanTitle.toLowerCase());
           if (!primaryTask) {
             const newId = (idInTitle && !data.tasks.some(t => t.id.toLowerCase() === idInTitle[1].toLowerCase()))
@@ -4393,12 +8373,16 @@ function main() {
         }
         matchedTasks.push(primaryTask);
 
-        if ((hasSplitFlag || subSections.filter(s => s.id && s.id !== primaryTask.id).length > 1) && subSections.length > 1) {
+        const primaryIdUpper = String(primaryTask.id || '').toUpperCase();
+        const hasActSubsections = subSections.some(s => s.id && s.id.startsWith(`${primaryIdUpper}-ACT-`));
+        const hasOnlyParentStepSections = subSections.length > 1
+          && subSections.every(s => !s.id || s.id === primaryIdUpper || s.id.startsWith(`${primaryIdUpper}-ACT-`));
+        if ((hasSplitFlag || hasActSubsections || hasOnlyParentStepSections) && subSections.length > 1) {
           const children = splitParentIntoSubtasks(primaryTask, subSections);
           for (const ch of children) {
             if (!matchedTasks.includes(ch)) matchedTasks.push(ch);
           }
-          console.log(`  ✓ Split [${primaryTask.id}] into ${children.length} atomic backlog sub-ticket(s): ${children.map(c => c.id).join(', ')}`);
+          console.log(`  ✓ Split [${primaryTask.id}] into ${children.length} atomic backlog sub-ticket(s) (${primaryIdUpper}-ACT-N): ${children.map(c => c.id).join(', ')}`);
         }
       }
     }
@@ -4406,7 +8390,7 @@ function main() {
     // Mode B: Positional IDs or New Ticket Title passed to `npm run backlog plan`
     if (positional.length > 0) {
       const joined = positional.join(' ').trim();
-      const looksLikeIdList = /^((?:FEAT|BUG|QA|REFACTOR|TASK)-\d+[\s,]*)+$/i.test(joined);
+      const looksLikeIdList = /^((?:FEAT|BUG|QA|REFACTOR|TASK)-\d+(?:-ACT-\d+)?[\s,]*)+$/i.test(joined);
       if (looksLikeIdList) {
         const rawIds = joined.split(/[\s,]+/).filter(Boolean);
         for (const rawId of rawIds) {
@@ -4443,7 +8427,7 @@ function main() {
       }
     }
 
-    // Mode C: If `--split "Sub 1|Sub 2"` was passed along with a matched ticket
+    // Mode C: If `--split "Sub 1|Sub 2"` (or `--split` on an existing multi-step ticket) was passed
     if (splitSpec && matchedTasks.length > 0) {
       const parentTask = matchedTasks[0];
       const parts = splitSpec.split('|').map(s => s.trim()).filter(Boolean);
@@ -4454,11 +8438,26 @@ function main() {
         }
         console.log(`  ✓ Split [${parentTask.id}] into ${children.length} atomic sub-ticket(s): ${children.map(c => c.id).join(', ')}`);
       }
+    } else if (hasSplitFlag && !hasFromPlan && matchedTasks.length === 1 && !matchedTasks[0].isActionChild) {
+      const parentTask = matchedTasks[0];
+      const stepSource = Array.isArray(parentTask.actionItems) && parentTask.actionItems.length > 1
+        ? parentTask.actionItems.map(a => a.text)
+        : (Array.isArray(parentTask.acceptanceCriteria) && parentTask.acceptanceCriteria.length > 1 ? parentTask.acceptanceCriteria : []);
+      if (stepSource.length > 1) {
+        const children = splitParentIntoSubtasks(parentTask, stepSource);
+        for (const ch of children) {
+          if (!matchedTasks.includes(ch)) matchedTasks.push(ch);
+        }
+        console.log(`  ✓ Split [${parentTask.id}] into ${children.length} atomic sub-ticket(s): ${children.map(c => c.id).join(', ')}`);
+      }
     }
 
     if (matchedTasks.length > 0) {
       data.activePlanTaskIds = matchedTasks.map(t => t.id);
       for (const task of matchedTasks) {
+        if (task.status === 'todo' || task.planningLocked || task.liveActivity === 'planning') {
+          recordTaskStateTransition(task, 'ready', 'awaiting_approval');
+        }
         const manifest = unpackTaskAttachments(task, REPO_ROOT);
         printUnpackedManifest(manifest, REPO_ROOT);
       }
@@ -4517,49 +8516,17 @@ function main() {
       process.exit(1);
     }
 
-    const prefix = splitType === 'bug' || String(parentTask.id).startsWith('BUG-') ? 'BUG' : 'FEAT';
-    const nextSeqId = () => {
-      const re = new RegExp(`^${prefix}-(\\d+)$`, 'i');
-      const maxNum = data.tasks.reduce((max, t) => {
-        const m = String(t.id).match(re);
-        return m ? Math.max(max, parseInt(m[1], 10)) : max;
-      }, 100);
-      return `${prefix}-${maxNum + 1}`;
-    };
-
-    ensureTaskActionItems(parentTask);
-    const createdIds = [];
-    for (const subTitle of subTitles) {
-      const childId = nextSeqId();
-      const childDesc = `Atomic sub-ticket split from [${parentTask.id}] (${parentTask.title}): ${subTitle}`;
-      const childTask = {
-        id: childId,
-        parentId: parentTask.id,
-        type: splitType,
-        title: subTitle,
-        status: 'todo',
-        priority: splitPrio,
-        components: Array.isArray(parentTask.components) ? [...parentTask.components] : [],
-        attachments: [],
-        description: childDesc,
-        spec: childDesc,
-        acceptanceCriteria: [
-          `Complete implementation for ${subTitle}`,
-          `Verify deterministic tests and lint checks for [${childId}]`
-        ]
-      };
-      ensureTaskActionItems(childTask);
-      data.tasks.push(childTask);
-      createdIds.push(childId);
-
-      parentTask.actionItems.push({
-        id: `${parentTask.id}-ACT-${parentTask.actionItems.length + 1}`,
-        text: `[${childId}] ${subTitle}`,
-        owner: 'antigravity',
-        done: false
-      });
+    const normSplitType = splitType === 'feat' ? 'feature' : (splitType === 'fix' ? 'bug' : splitType);
+    const defaultSplitStatus = (parentTask.status === 'in_progress' || parentTask.status === 'testing') ? 'in_progress' : 'ready';
+    if (parentTask.status === 'todo') {
+      recordTaskStateTransition(parentTask, 'ready', 'awaiting_approval');
     }
-
+    const createdChildren = spawnActionChildTickets(parentTask, subTitles, data, REPO_ROOT, {
+      defaultStatus: defaultSplitStatus,
+      priority: splitPrio,
+      type: normSplitType
+    });
+    const createdIds = createdChildren.map(c => c.id);
     data.activePlanTaskIds = [parentTask.id, ...createdIds];
     saveBacklog(data);
     renderMigrationBoard(data);
@@ -4575,6 +8542,18 @@ function main() {
     return;
   }
 
+  if (command === 'advise') {
+    const targetId = args[1] || '';
+    const lintScript = path.join(REPO_ROOT, 'scripts', 'lint-memory.mjs');
+    if (fs.existsSync(lintScript)) {
+      const lintArgs = targetId ? [lintScript, '--advise', targetId] : [lintScript, '--advise'];
+      spawnSync(process.execPath, lintArgs, { cwd: REPO_ROOT, stdio: 'inherit' });
+      return;
+    }
+    console.log('ℹ️  Run "node scripts/lint-memory.mjs --advise [TICKET_ID]" for verbose AGY Model & Quality-to-Credit ROI guidance.');
+    return;
+  }
+
   if (command === 'prompt') {
     const rawIds = args.slice(1).join(' ').split(/[\s,]+/).filter(Boolean);
     if (rawIds.length === 0) {
@@ -4583,10 +8562,180 @@ function main() {
     }
 
     const idList = rawIds.join(', ');
-    const kickoffCmd = `/backlog-start ${idList}`;
+    const firstTask = data.tasks.find(t => t.id.toLowerCase() === rawIds[0].toLowerCase()) || null;
+    const compCount = firstTask && Array.isArray(firstTask.components) ? firstTask.components.length : 0;
+    const prio = String(firstTask?.priority || 'medium').toLowerCase();
+    const recEffort = (compCount >= 3 || prio === 'high') ? 'high' : (prio === 'low' ? 'low' : 'medium');
+    const recModel = recEffort === 'high'
+      ? 'Plan on Gemini 4 Argon/Carbon (High) or Claude Opus 5.5 -> Execute on Gemini 4 Neon (Med) or Claude Sonnet 5.5 (Med)'
+      : recEffort === 'low'
+        ? 'Gemini 3.8 Flash (Low/Med) · GPT-OSS 120B (Med) [Skip separate /plan]'
+        : 'Gemini 4 Neon (Medium) or Claude Sonnet 5.5 (Medium)';
+    const kickoffCmd = recEffort === 'high'
+      ? `/effort high /backlog-plan ${idList}`
+      : `/effort ${recEffort} /backlog-start ${idList}`;
     const copied = copyToNativeOsClipboard(kickoffCmd);
-    console.log(`\n💡 Ultra-Frugal Kickoff Command for [${idList}]${copied ? ' (Copied to clipboard!)' : ''}:`);
-    console.log(`   ${kickoffCmd}\n`);
+    console.log(`\n💡 Optimal Quality-to-Credit Kickoff Command for [${idList}]${copied ? ' (Copied to clipboard!)' : ''}:`);
+    console.log(`   ${kickoffCmd}`);
+    console.log(`   🎯 Best AGY Model: ${recModel}`);
+    console.log(`   💰 Run "npm run backlog advise ${rawIds[0]}" for the full verbose 3-family model & quota-pool breakdown.\n`);
+    return;
+  }
+
+  if (command === 'stage-plan') {
+    let explicitId = null;
+    let priority = 'high';
+    let type = 'feature';
+    const titles = [];
+    for (let i = 1; i < args.length; i++) {
+      if (args[i] === '--id' && args[i + 1]) explicitId = args[++i];
+      else if (args[i] === '--priority' && args[i + 1]) priority = args[++i];
+      else if (args[i] === '--type' && args[i + 1]) type = args[++i];
+      else if (!args[i].startsWith('--')) titles.push(args[i]);
+    }
+    if (titles.length === 0) {
+      console.error('❌ Usage: npm run backlog stage-plan "<Title 1>" ["<Title 2>" ...] [--id <ID>] [--priority <high|medium|low>]');
+      process.exit(1);
+    }
+
+    const stagedTasks = [];
+    const nextIdFor = (prefix) => {
+      const re = new RegExp(`^${prefix}-(\\d+)$`, 'i');
+      const maxNum = data.tasks.reduce((max, t) => {
+        const m = String(t.id || '').match(re);
+        return m ? Math.max(max, parseInt(m[1], 10)) : max;
+      }, 100);
+      return `${prefix}-${maxNum + 1}`;
+    };
+
+    const parseStagePlanTitle = (raw) => {
+      const trimmed = String(raw || '').trim();
+      const m = trimmed.match(/^\[?([A-Z]+-\d+[a-z]?)\]?(?:(?:\s*[:\-–—]\s*|\s+)(.*))?$/i);
+      if (m) {
+        return {
+          extractedId: m[1].toUpperCase(),
+          cleanTitle: (m[2] || '').trim(),
+        };
+      }
+      return { extractedId: null, cleanTitle: trimmed };
+    };
+
+    for (let idx = 0; idx < titles.length; idx++) {
+      const rawTitle = String(titles[idx] || '').trim();
+      if (!rawTitle) continue;
+      const { extractedId, cleanTitle } = parseStagePlanTitle(rawTitle);
+      const effectiveTitle = cleanTitle || rawTitle;
+      let task = null;
+      if (explicitId && idx === 0) {
+        task = data.tasks.find(t => String(t.id).toLowerCase() === explicitId.toLowerCase());
+      }
+      if (!task && extractedId) {
+        task = data.tasks.find(t => String(t.id).toLowerCase() === extractedId.toLowerCase());
+      }
+      if (!task) {
+        task = data.tasks.find(
+          t =>
+            t.status !== 'done' &&
+            (String(t.title || '').toLowerCase() === rawTitle.toLowerCase() ||
+              (cleanTitle && String(t.title || '').toLowerCase() === cleanTitle.toLowerCase()))
+        );
+      }
+      if (!task) {
+        const isBug = type === 'bug' || /\b(bug|fix|regression|crash|broken)\b/i.test(effectiveTitle);
+        const newId = (explicitId && idx === 0) ? explicitId.toUpperCase() : nextIdFor(isBug ? 'BUG' : 'FEAT');
+        task = {
+          id: newId,
+          type: isBug ? 'bug' : type,
+          title: effectiveTitle,
+          status: 'todo',
+          priority,
+          components: [],
+          attachments: [],
+          description: effectiveTitle,
+          spec: effectiveTitle,
+          acceptanceCriteria: []
+        };
+        data.tasks.push(task);
+      }
+      recordTaskStateTransition(task, 'ready', 'planning');
+      autoAnnotateTicket(task, REPO_ROOT);
+      stampTaskBranch(task, REPO_ROOT);
+      stagedTasks.push(task);
+    }
+
+    data.activePlanTaskIds = stagedTasks.map(t => t.id);
+    saveBacklog(data);
+    renderMigrationBoard(data);
+    writeReviewPaneArtifacts(data, REPO_ROOT, false);
+    ensureDaemonRunning();
+    console.log(`\n🧠 STAGED FOR PLANNING: ${stagedTasks.map(t => `[${t.id}]`).join(', ')} in READY (🔒 Greyed-out & Locked while planning...)!`);
+    return;
+  }
+
+  if (command === 'proceed') {
+    const quietMode = args.includes('--quiet') || args.includes('-q');
+    const rawPositional = args.slice(1).filter(a => !a.startsWith('--') && a !== '-q').join(' ').split(/[\s,]+/).filter(Boolean);
+    let targetIds = rawPositional.map(id => id.toUpperCase());
+
+    if (targetIds.length === 0 && Array.isArray(data.activePlanTaskIds) && data.activePlanTaskIds.length > 0) {
+      const activePlanTasks = data.activePlanTaskIds
+        .map(id => data.tasks.find(task => String(task.id).toUpperCase() === String(id).toUpperCase()))
+        .filter(Boolean);
+      const hasInProgressSubset = activePlanTasks.some(t => t.status === 'in_progress' || t.status === 'testing');
+      const hasCompletedSubset = activePlanTasks.some(t => t.status === 'done');
+      const readyPlanTasks = activePlanTasks.filter(
+        t => (t.status === 'ready' || t.status === 'todo') && !t.planningLocked && t.liveActivity !== 'planning'
+      );
+      // BUG-155 Permanent Guard:
+      // If ANY ticket in the plan is already in_progress, testing, or done (e.g. post-completion ad-hoc edits after
+      // finishing a wave), OR if the plan contains multiple tickets (>1), background `--quiet` auto-proceed must
+      // NEVER bulk-promote remaining READY sibling tickets into IN PROGRESS.
+      if (
+        quietMode &&
+        (hasInProgressSubset || hasCompletedSubset || activePlanTasks.length > 1 || readyPlanTasks.length > 1)
+      ) {
+        return;
+      }
+      targetIds = readyPlanTasks.map(t => String(t.id).toUpperCase());
+    }
+
+    if (targetIds.length === 0 && !quietMode) {
+      targetIds = data.tasks
+        .filter(t => t.status === 'ready' && !t.planningLocked && t.liveActivity !== 'planning')
+        .map(t => String(t.id).toUpperCase());
+    }
+
+    if (targetIds.length === 0) {
+      if (!quietMode) {
+        console.log('ℹ️  No unlocked READY plan tickets found to transition to IN PROGRESS.');
+      }
+      return;
+    }
+
+    const transitioned = [];
+    for (const tid of targetIds) {
+      const task = data.tasks.find(t => String(t.id).toUpperCase() === tid);
+      if (!task || task.status === 'done' || task.status === 'in_progress') continue;
+      if ((quietMode || rawPositional.length === 0) && (task.planningLocked || task.liveActivity === 'planning')) continue;
+      recordTaskStateTransition(task, 'in_progress', 'coding');
+      stampTaskBranch(task, REPO_ROOT);
+      ensureTaskActionItems(task);
+      const manifest = unpackTaskAttachments(task, REPO_ROOT);
+      if (!quietMode) printUnpackedManifest(manifest, REPO_ROOT);
+      transitioned.push(task);
+    }
+
+    if (transitioned.length > 0) {
+      saveBacklog(data);
+      renderMigrationBoard(data);
+      writeReviewPaneArtifacts(data, REPO_ROOT, true);
+      ensureDaemonRunning();
+      if (!quietMode) {
+        console.log(`\n🚀 PROCEED: Moved ${transitioned.map(t => `[${t.id}]`).join(', ')} from READY → IN PROGRESS!`);
+      }
+    } else if (!quietMode) {
+      console.log('ℹ️  Active plan tickets are already IN PROGRESS or DONE.');
+    }
     return;
   }
 

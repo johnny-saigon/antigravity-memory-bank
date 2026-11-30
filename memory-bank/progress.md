@@ -1,14 +1,13 @@
 # antigravity-memory-bank — Progress Tracker & Acceptance Matrix
 
 ## 1. High-Level Milestone Tracking
+- [x] **feat(skills): repackage Memory Bank into 11 standalone cross-agent Agensi.io skills (`minit`..`mbrick`) with `build-skills.mjs` & `.claude-plugin/` manifests (`FEAT-125`..`FEAT-129`)**
+- [x] **fix(backlog): enforce exact repoRoot ownership in findTargetBrainDirs to prevent sibling repo collision** (`c9b5ee9`)
 - [x] **feat(memory): add non-destructive compaction watermark delta tracking on /start and /clear [skip ci]** (`22e63f4`)
 - [x] **feat(memory): add non-destructive compaction watermark delta tracking on /start and /clear [skip ci]** (`cddcc55`)
 - [x] **feat(memory): add non-destructive compaction watermark delta tracking on /start and /clear [skip ci]** (`537feee`)
-<<<<<<< Updated upstream
-=======
 - [x] **feat(memory): add non-destructive compaction watermark delta tracking on /start and /clear [skip ci]** (`47159ab`)
 - [x] **feat(memory): add non-destructive compaction watermark delta tracking on /start and /clear [skip ci]** (`9cff15e`)
->>>>>>> Stashed changes
 - [x] **fix(skills): simplify Always-On Credit Tip to recommend /start directly (auto-runs /clear & /compact pre-flight)** (`f3e143e`)
 - [x] **feat(skills): auto-execute /clear and /compact pre-flight on every /start workflow (FEAT-123) [skip ci]** (`80980f0`)
 - [x] **feat(backlog): add UX ticket type support and Planning Mode Proceed button invariant** (`7387fb4`)
@@ -36,10 +35,9 @@
 - [x] **fix(backlog): resolve `BUG-106` `_npx` cache auto-purge, workspace-dominance brain matching, and `127.0.0.1:4199` clipboard bridge** (`04218b1`)
 
 ## 2. Test Matrix & Verification Status
-- **Test, Parity & Line Budget Audit**: `npm test` (`node scripts/lint-memory.mjs && node --test tests/cli-e2e.test.mjs bricks/user-profile/testing/contract.spec.ts`) — 25/25 memory & rule files (`< 150 lines`, `< 50 lines` `AGENTS.md`), 14/14 template parity pairs, 10/10 canonical living docs, and 15/15 E2E & contract tests passing (`0` violations).
-- **Cross-Cluster Upgrade Rollout**: Verified `10/10` Mandatory Baseline Ingestion Checklist and `10/10` Canonical Living Docs (`0` broken links) across `antigravity-memory-bank`, `SnapCal`, `BinaryDay`, `RemoveBackGround`, and `wiro`.
-- **Package Whitelist Audit**: `npm pack --dry-run` — excludes `memory-bank/`, `docs/`, `.agents/`, `AGENTS.md`, and `.github/`.
+- **Test, Parity & Line Budget Audit**: `npm test` (`node scripts/lint-memory.mjs && node --test tests/cli-e2e.test.mjs bricks/user-profile/testing/contract.spec.ts`) — 36/36 memory, rule & skill spec files (`< 150 lines`, `<= 50 lines` `AGENTS.md`), 269/269 template/skill bundle parity pairs, 10/10 canonical living docs, and 17/17 E2E, standalone skill isolation & contract tests passing (`0` violations).
+- **Package Whitelist Audit**: `npm pack --dry-run` — 227 distributable files including `.claude-plugin/` and all 11 `skills/m*/` bundles (excludes `memory-bank/`, `docs/`, `.agents/`, `AGENTS.md`, and `.github/`).
 
 ## 3. Active Development & Documentation
 - **Living Documentation Hub**: Indexed in [`docs/INDEX.md`](../docs/INDEX.md) across `docs/{architecture,design,quality,operations}/`.
-- **Active Development Board**: Operational tickets and feature backlogs are managed in [`docs/backlog.json`](../docs/backlog.json) and [`docs/BACKLOG.md`](../docs/BACKLOG.md) (`22/22` `DONE`, `0` pending).
+- **Active Development Board**: Operational tickets and feature backlogs are managed in [`docs/backlog.json`](../docs/backlog.json) and [`docs/BACKLOG.md`](../docs/BACKLOG.md) (`27/27` `DONE`, `0` pending).

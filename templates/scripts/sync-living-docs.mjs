@@ -205,6 +205,7 @@ export const PRESERVED_DOCS_REL_PATHS = new Set([
   ...CANONICAL_LIVING_DOCS.map((d) => d.relPath.toLowerCase()),
   'docs/backlog.md',
   'docs/backlog_guide.md',
+  'docs/credits_cheatsheet.md',
   'docs/planning_guide.md',
   'docs/brick_architecture_guide.md',
   'docs/standard_docs_hierarchy_spec.md',
@@ -440,6 +441,7 @@ This index tracks the real-time status of all living specifications across **Arc
 ## 🛠️ 2. Operational & Workflow Guides
 
 - **Local Backlog Store & Board**: [\`backlog.json\`](backlog.json) · [\`BACKLOG.md\`](BACKLOG.md) · [\`BACKLOG_GUIDE.md\`](BACKLOG_GUIDE.md)
+- **Credits CheatSheet (AGY 3-Family Model & Q/C ROI Guide)**: [\`CREDITS_CHEATSHEET.md\`](CREDITS_CHEATSHEET.md)
 - **3-Artifact Planning Mode**: [\`planning/task.md\`](planning/task.md) · [\`planning/implementation_plan.md\`](planning/implementation_plan.md) · [\`planning/walkthrough.md\`](planning/walkthrough.md) · [\`PLANNING_GUIDE.md\`](PLANNING_GUIDE.md)
 - **Pluggable UX/UI & Hexagonal Bricks**: [\`BRICK_ARCHITECTURE_GUIDE.md\`](BRICK_ARCHITECTURE_GUIDE.md)
 
@@ -1311,8 +1313,20 @@ export async function synthesizeLivingDocs(targetDir, opts = {}) {
   const root = path.resolve(targetDir);
   const dryRun = Boolean(opts.dryRun);
   const quiet = Boolean(opts.quiet);
+  const archiveLegacy = Boolean(opts.archiveLegacy);
+  const forceScaffold = Boolean(opts.forceScaffold);
+  const passiveOnly = Boolean(opts.passiveOnly);
   const pkgRoot = opts.pkgRoot || path.resolve(__dirname, '..');
   const hasGit = fsSync.existsSync(path.join(root, '.git'));
+
+  // Immutable Project Repository Non-Intrusiveness Rule (FEAT-156):
+  // When invoked passively by background hooks (--quiet) on a project that has not opted into
+  // the 10-doc living documentation hierarchy (docs/INDEX.md absent), return immediately without scaffolding files.
+  const indexExists = fsSync.existsSync(path.join(root, 'docs', 'INDEX.md'));
+  if ((passiveOnly || (quiet && !forceScaffold)) && !indexExists) {
+    return { createdDocs: [], consolidatedLegacy: [], rewrittenLinks: [], updatedDocs: [], skippedPassive: true };
+  }
+
   const meta = inferProjectMeta(root, opts);
 
   const subdirs = [
@@ -1351,9 +1365,11 @@ export async function synthesizeLivingDocs(targetDir, opts = {}) {
   }
 
   // 2. Crawl `docs/**/*.md` (top-level & nested custom subdirectories) and classify/consolidate non-preserved specs
+  // Immutable Project Repository Non-Intrusiveness Rule (FEAT-156):
+  // NEVER move, git mv, archive (docs/archive/), or delete existing project markdown files unless archiveLegacy is explicitly enabled (via cli.mjs organize or --archive-legacy).
   const docsDir = path.join(root, 'docs');
   const consolidatedLegacy = [];
-  if (fsSync.existsSync(docsDir)) {
+  if (archiveLegacy && fsSync.existsSync(docsDir)) {
     const candidateDocs = walkFiles(
       docsDir,
       (name, relInsideDocs) => {
@@ -1364,6 +1380,8 @@ export async function synthesizeLivingDocs(targetDir, opts = {}) {
           relInsideDocs.startsWith('archive/') ||
           relInsideDocs.startsWith('planning/') ||
           relInsideDocs.startsWith('attachments/') ||
+          relInsideDocs.startsWith('notebooklm/') ||
+          relInsideDocs.startsWith('wix-export/') ||
           relInsideDocs.startsWith('architecture/') ||
           relInsideDocs.startsWith('design/') ||
           relInsideDocs.startsWith('quality/') ||
@@ -1846,6 +1864,9 @@ if (isCliEntrypoint) {
   const cliArgs = process.argv.slice(2);
   const quiet = cliArgs.includes('--quiet') || cliArgs.includes('-q');
   const lintOnly = cliArgs.includes('--lint');
+  const archiveLegacy = cliArgs.includes('--archive-legacy');
+  const forceScaffold = cliArgs.includes('--scaffold');
+  const passiveOnly = quiet && !forceScaffold;
   const repoRoot = fsSync.existsSync(path.join(path.resolve(__dirname, '..'), 'docs'))
     ? path.resolve(__dirname, '..')
     : process.cwd();
@@ -1862,7 +1883,7 @@ if (isCliEntrypoint) {
     process.exit(0);
   }
 
-  synthesizeLivingDocs(repoRoot, { quiet }).catch((err) => {
+  synthesizeLivingDocs(repoRoot, { quiet, archiveLegacy, forceScaffold, passiveOnly }).catch((err) => {
     if (!quiet) console.error('⚠️ Living docs sync warning:', err.message);
     process.exit(1);
   });

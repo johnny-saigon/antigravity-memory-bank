@@ -1,6 +1,6 @@
 {
   "version": "1.0.0",
-  "lastUpdated": "2026-10-31T01:42:44.796Z",
+  "lastUpdated": "2026-11-30T00:32:35.061Z",
   "project": "antigravity-memory-bank",
   "tasks": [
     {
@@ -1010,6 +1010,484 @@
       "acceptanceCriteria": [],
       "actionItems": [],
       "completedAt": "2026-10-31T01:42:36.977Z"
+    },
+    {
+      "id": "FEAT-125",
+      "type": "feature",
+      "title": "Repackage Memory Bank into 11 Standalone Cross-Agent Skills (Agensi.io)",
+      "status": "done",
+      "priority": "high",
+      "components": [
+        "skills/",
+        "lib/workspace-utils.mjs",
+        "scripts/build-skills.mjs",
+        "bin/cli.mjs",
+        ".claude-plugin/"
+      ],
+      "attachments": [],
+      "description": "Convert antigravity-memory-bank commands and skills into 11 self-contained m*-prefixed Agent Skills for Agensi.io and 20+ agents while preserving bin/cli.mjs compatibility",
+      "spec": "Convert antigravity-memory-bank commands and skills into 11 self-contained m*-prefixed Agent Skills for Agensi.io and 20+ agents while preserving bin/cli.mjs compatibility",
+      "acceptanceCriteria": [],
+      "actionItems": [
+        {
+          "id": "FEAT-125-ACT-1",
+          "text": "[FEAT-126] Phase A: Cross-Agent Workspace Resolver & Core Library Refactor",
+          "owner": "antigravity",
+          "done": true
+        },
+        {
+          "id": "FEAT-125-ACT-2",
+          "text": "[FEAT-127] Phase B: 11 Self-Contained m* Skills, Packager & Marketplace Manifests",
+          "owner": "antigravity",
+          "done": true
+        },
+        {
+          "id": "FEAT-125-ACT-3",
+          "text": "[FEAT-128] Phase C: Thin bin/cli.mjs Compatibility, Cross-Agent Adapters & Docs",
+          "owner": "antigravity",
+          "done": true
+        },
+        {
+          "id": "FEAT-125-ACT-4",
+          "text": "[FEAT-129] Phase D: Validation, Parity & Standalone Skill Isolation Tests",
+          "owner": "antigravity",
+          "done": true
+        }
+      ],
+      "completedAt": "2026-11-18T08:21:44.683Z"
+    },
+    {
+      "id": "FEAT-126",
+      "parentId": "FEAT-125",
+      "type": "feature",
+      "title": "Phase A: Cross-Agent Workspace Resolver & Core Library Refactor",
+      "status": "done",
+      "priority": "high",
+      "components": [
+        "skills/",
+        "lib/workspace-utils.mjs",
+        "scripts/build-skills.mjs",
+        "bin/cli.mjs",
+        ".claude-plugin/"
+      ],
+      "attachments": [],
+      "description": "Atomic sub-ticket split from [FEAT-125] (Repackage Memory Bank into 11 Standalone Cross-Agent Skills (Agensi.io)): Phase A: Cross-Agent Workspace Resolver & Core Library Refactor",
+      "spec": "Atomic sub-ticket split from [FEAT-125] (Repackage Memory Bank into 11 Standalone Cross-Agent Skills (Agensi.io)): Phase A: Cross-Agent Workspace Resolver & Core Library Refactor",
+      "acceptanceCriteria": [
+        "Complete implementation for Phase A: Cross-Agent Workspace Resolver & Core Library Refactor",
+        "Verify deterministic tests and lint checks for [FEAT-126]"
+      ],
+      "actionItems": [
+        {
+          "id": "FEAT-126-ACT-1",
+          "text": "Complete implementation for Phase A: Cross-Agent Workspace Resolver & Core Library Refactor",
+          "owner": "antigravity",
+          "done": true
+        },
+        {
+          "id": "FEAT-126-ACT-2",
+          "text": "Verify deterministic tests and lint checks for [FEAT-126]",
+          "owner": "antigravity",
+          "done": true
+        }
+      ],
+      "completedAt": "2026-11-18T08:14:16.317Z"
+    },
+    {
+      "id": "FEAT-127",
+      "parentId": "FEAT-125",
+      "type": "feature",
+      "title": "Phase B: 11 Self-Contained m* Skills, Packager & Marketplace Manifests",
+      "status": "done",
+      "priority": "high",
+      "components": [
+        "skills/",
+        "lib/workspace-utils.mjs",
+        "scripts/build-skills.mjs",
+        "bin/cli.mjs",
+        ".claude-plugin/"
+      ],
+      "attachments": [],
+      "description": "Atomic sub-ticket split from [FEAT-125] (Repackage Memory Bank into 11 Standalone Cross-Agent Skills (Agensi.io)): Phase B: 11 Self-Contained m* Skills, Packager & Marketplace Manifests",
+      "spec": "Atomic sub-ticket split from [FEAT-125] (Repackage Memory Bank into 11 Standalone Cross-Agent Skills (Agensi.io)): Phase B: 11 Self-Contained m* Skills, Packager & Marketplace Manifests",
+      "acceptanceCriteria": [
+        "Complete implementation for Phase B: 11 Self-Contained m* Skills, Packager & Marketplace Manifests",
+        "Verify deterministic tests and lint checks for [FEAT-127]"
+      ],
+      "actionItems": [
+        {
+          "id": "FEAT-127-ACT-1",
+          "text": "Complete implementation for Phase B: 11 Self-Contained m* Skills, Packager & Marketplace Manifests",
+          "owner": "antigravity",
+          "done": true
+        },
+        {
+          "id": "FEAT-127-ACT-2",
+          "text": "Verify deterministic tests and lint checks for [FEAT-127]",
+          "owner": "antigravity",
+          "done": true
+        }
+      ],
+      "completedAt": "2026-11-18T08:18:59.646Z"
+    },
+    {
+      "id": "FEAT-128",
+      "parentId": "FEAT-125",
+      "type": "feature",
+      "title": "Phase C: Thin bin/cli.mjs Compatibility, Cross-Agent Adapters & Docs",
+      "status": "done",
+      "priority": "high",
+      "components": [
+        "skills/",
+        "lib/workspace-utils.mjs",
+        "scripts/build-skills.mjs",
+        "bin/cli.mjs",
+        ".claude-plugin/"
+      ],
+      "attachments": [],
+      "description": "Atomic sub-ticket split from [FEAT-125] (Repackage Memory Bank into 11 Standalone Cross-Agent Skills (Agensi.io)): Phase C: Thin bin/cli.mjs Compatibility, Cross-Agent Adapters & Docs",
+      "spec": "Atomic sub-ticket split from [FEAT-125] (Repackage Memory Bank into 11 Standalone Cross-Agent Skills (Agensi.io)): Phase C: Thin bin/cli.mjs Compatibility, Cross-Agent Adapters & Docs",
+      "acceptanceCriteria": [
+        "Complete implementation for Phase C: Thin bin/cli.mjs Compatibility, Cross-Agent Adapters & Docs",
+        "Verify deterministic tests and lint checks for [FEAT-128]"
+      ],
+      "actionItems": [
+        {
+          "id": "FEAT-128-ACT-1",
+          "text": "Complete implementation for Phase C: Thin bin/cli.mjs Compatibility, Cross-Agent Adapters & Docs",
+          "owner": "antigravity",
+          "done": true
+        },
+        {
+          "id": "FEAT-128-ACT-2",
+          "text": "Verify deterministic tests and lint checks for [FEAT-128]",
+          "owner": "antigravity",
+          "done": true
+        }
+      ],
+      "completedAt": "2026-11-18T08:18:59.753Z"
+    },
+    {
+      "id": "FEAT-129",
+      "parentId": "FEAT-125",
+      "type": "feature",
+      "title": "Phase D: Validation, Parity & Standalone Skill Isolation Tests",
+      "status": "done",
+      "priority": "high",
+      "components": [
+        "skills/",
+        "lib/workspace-utils.mjs",
+        "scripts/build-skills.mjs",
+        "bin/cli.mjs",
+        ".claude-plugin/"
+      ],
+      "attachments": [],
+      "description": "Atomic sub-ticket split from [FEAT-125] (Repackage Memory Bank into 11 Standalone Cross-Agent Skills (Agensi.io)): Phase D: Validation, Parity & Standalone Skill Isolation Tests",
+      "spec": "Atomic sub-ticket split from [FEAT-125] (Repackage Memory Bank into 11 Standalone Cross-Agent Skills (Agensi.io)): Phase D: Validation, Parity & Standalone Skill Isolation Tests",
+      "acceptanceCriteria": [
+        "Complete implementation for Phase D: Validation, Parity & Standalone Skill Isolation Tests",
+        "Verify deterministic tests and lint checks for [FEAT-129]"
+      ],
+      "actionItems": [
+        {
+          "id": "FEAT-129-ACT-1",
+          "text": "Complete implementation for Phase D: Validation, Parity & Standalone Skill Isolation Tests",
+          "owner": "antigravity",
+          "done": true
+        },
+        {
+          "id": "FEAT-129-ACT-2",
+          "text": "Verify deterministic tests and lint checks for [FEAT-129]",
+          "owner": "antigravity",
+          "done": true
+        }
+      ],
+      "completedAt": "2026-11-18T08:21:44.576Z"
+    },
+    {
+      "id": "FEAT-130",
+      "type": "feature",
+      "title": "Package all new Memory Bank features into skills",
+      "status": "done",
+      "priority": "high",
+      "components": [
+        "scripts/build-skills.mjs",
+        "scripts/lint-memory.mjs",
+        "scripts/sync-memory-context.mjs",
+        "skills/mbacklog/SKILL.md"
+      ],
+      "attachments": [],
+      "description": "Package all new Memory Bank features into skills",
+      "spec": "Package all new Memory Bank features into skills",
+      "acceptanceCriteria": [
+        "Implement and verify Package all new Memory Bank features into skills across scripts/build-skills.mjs, scripts/lint-memory.mjs, scripts/sync-memory-context.mjs, skills/mbacklog/SKILL.md",
+        "Pass deterministic lint, typecheck, and automated test verification (npm test)"
+      ],
+      "planningStartedAt": "2026-11-24T09:16:39.087Z",
+      "stateHistory": [
+        {
+          "status": "todo",
+          "activity": "planning",
+          "at": "2026-11-24T09:16:39.087Z"
+        },
+        {
+          "status": "in_progress",
+          "activity": "coding",
+          "at": "2026-11-24T09:30:49.495Z"
+        },
+        {
+          "status": "done",
+          "activity": null,
+          "at": "2026-11-24T09:36:19.370Z"
+        }
+      ],
+      "annotations": {
+        "annotatedAt": "2026-11-24T09:16:39.091Z",
+        "complexityTier": "tier3_two_stage_plan",
+        "recommendedPlanModel": "Gemini 4 Argon (High) / Gemini 4 Carbon (High)",
+        "recommendedCodeModel": "Gemini 4 Neon (Medium) / Claude Sonnet 5.5 (Medium)",
+        "estimatedSavings": "55%–80% via Two-Stage Split Routing (Plan -> READY -> Code)"
+      },
+      "actionItems": [
+        {
+          "id": "FEAT-130-ACT-1",
+          "text": "Implement and verify Package all new Memory Bank features into skills across scripts/build-skills.mjs, scripts/lint-memory.mjs, scripts/sync-memory-context.mjs, skills/mbacklog/SKILL.md",
+          "owner": "antigravity",
+          "done": true
+        },
+        {
+          "id": "FEAT-130-ACT-2",
+          "text": "Pass deterministic lint, typecheck, and automated test verification (npm test)",
+          "owner": "antigravity",
+          "done": true
+        }
+      ],
+      "branch": "memory_bank_skills",
+      "worktree": "memory_bank_skills",
+      "activeBranches": [
+        "memory_bank_skills"
+      ],
+      "startedAt": "2026-11-24T09:30:49.495Z",
+      "completedAt": "2026-11-24T09:36:19.370Z"
+    },
+    {
+      "id": "FEAT-131",
+      "type": "feature",
+      "title": "Package All Memory Bank Features into Standalone Skills (v2.1.0)",
+      "status": "in_progress",
+      "liveActivity": "coding",
+      "plannedAt": "2026-11-24T09:19:52.040Z",
+      "priority": "medium",
+      "components": [
+        "docs/CREDITS_CHEATSHEET.md",
+        "bin/cli.mjs",
+        "skills/minit/SKILL.md",
+        ".agents/skills/minit/SKILL.md",
+        "skills/mbacklog/SKILL.md",
+        "skills/mbacklog/references/BACKLOG_GUIDE.md",
+        "skills/mplan/SKILL.md",
+        "skills/mplan/references/PLANNING_GUIDE.md",
+        "skills/mcontext/SKILL.md",
+        "scripts/build-skills.mjs",
+        ".claude-plugin/plugin.json",
+        ".claude-plugin/marketplace.json",
+        "package.json",
+        "tests/cli-e2e.test.mjs",
+        "scripts/backlog.mjs"
+      ],
+      "attachments": [],
+      "description": "Since the initial packaging of Memory Bank into 11 standalone `m*` skills (`FEAT-125`..`FEAT-129`), the upstream Memory Bank project evolved rapidly with major capabilities across several commits:",
+      "spec": "Since the initial packaging of Memory Bank into 11 standalone `m*` skills (`FEAT-125`..`FEAT-129`), the upstream Memory Bank project evolved rapidly with major capabilities across several commits:",
+      "acceptanceCriteria": [
+        "Complete implementation and verification for Package All Memory Bank Features into Standalone Skills (v2.1.0)",
+        "Verify deterministic tests and lint checks for [FEAT-131]"
+      ],
+      "stateHistory": [
+        {
+          "status": "ready",
+          "activity": "awaiting_approval",
+          "at": "2026-11-24T09:19:52.040Z"
+        },
+        {
+          "status": "in_progress",
+          "activity": "coding",
+          "at": "2026-11-24T09:19:52.680Z"
+        }
+      ],
+      "actionItems": [
+        {
+          "id": "FEAT-131-ACT-1",
+          "text": "Complete implementation and verification for Package All Memory Bank Features into Standalone Skills (v2.1.0)",
+          "owner": "antigravity",
+          "done": false
+        },
+        {
+          "id": "FEAT-131-ACT-2",
+          "text": "Verify deterministic tests and lint checks for [FEAT-131]",
+          "owner": "antigravity",
+          "done": false
+        }
+      ],
+      "annotations": {
+        "annotatedAt": "2026-11-24T09:19:52.041Z",
+        "complexityTier": "tier3_two_stage_plan",
+        "recommendedPlanModel": "Gemini 4 Argon (High) / Gemini 4 Carbon (High)",
+        "recommendedCodeModel": "Gemini 4 Neon (Medium) / Claude Sonnet 5.5 (Medium)",
+        "estimatedSavings": "55%–80% via Two-Stage Split Routing (Plan -> READY -> Code)"
+      },
+      "branch": "memory_bank_skills",
+      "worktree": "memory_bank_skills",
+      "activeBranches": [
+        "memory_bank_skills"
+      ],
+      "startedAt": "2026-11-24T09:19:52.680Z",
+      "waitingOn": "Complete implementation and verification for Package All Memory Bank Features into Standalone Skills (v2.1.0)"
+    },
+    {
+      "id": "FEAT-132",
+      "type": "feature",
+      "title": "Package All Memory Bank Features into Standalone Skills & Plan Archiving (v2.1.0)",
+      "status": "in_progress",
+      "liveActivity": "coding",
+      "plannedAt": "2026-11-24T09:25:34.272Z",
+      "priority": "medium",
+      "components": [
+        "docs/CREDITS_CHEATSHEET.md",
+        "bin/cli.mjs",
+        "scripts/backlog.mjs",
+        "templates/scripts/backlog.mjs",
+        "skills/minit/SKILL.md",
+        ".agents/skills/minit/SKILL.md",
+        "skills/mbacklog/SKILL.md",
+        "skills/mbacklog/references/BACKLOG_GUIDE.md",
+        "skills/mplan/SKILL.md",
+        "skills/mplan/references/PLANNING_GUIDE.md",
+        "skills/mcontext/SKILL.md",
+        "scripts/build-skills.mjs",
+        ".claude-plugin/plugin.json",
+        ".claude-plugin/marketplace.json",
+        "package.json"
+      ],
+      "attachments": [],
+      "description": "Package all new Memory Bank features—including upstream features merged into `main` since our initial packaging plan—into our standalone cross-agent **Agent Skills suite** (for Agensi.io, Claude Code, Cursor, GitHub Copilot, Codex, Antigravity, and 20+ agent harnesses) while maintaining strict byte parity, zero external dependencies, and dual-sync compatibil",
+      "spec": "Package all new Memory Bank features—including upstream features merged into `main` since our initial packaging plan—into our standalone cross-agent **Agent Skills suite** (for Agensi.io, Claude Code, Cursor, GitHub Copilot, Codex, Antigravity, and 20+ agent harnesses) while maintaining strict byte parity, zero external dependencies, and dual-sync compatibil",
+      "acceptanceCriteria": [
+        "Complete implementation and verification for Package All Memory Bank Features into Standalone Skills & Plan Archiving (v2.1.0)",
+        "Verify deterministic tests and lint checks for [FEAT-132]"
+      ],
+      "stateHistory": [
+        {
+          "status": "ready",
+          "activity": "awaiting_approval",
+          "at": "2026-11-24T09:25:34.273Z"
+        },
+        {
+          "status": "in_progress",
+          "activity": "coding",
+          "at": "2026-11-24T09:25:34.941Z"
+        }
+      ],
+      "actionItems": [
+        {
+          "id": "FEAT-132-ACT-1",
+          "text": "Complete implementation and verification for Package All Memory Bank Features into Standalone Skills & Plan Archiving (v2.1.0)",
+          "owner": "antigravity",
+          "done": false
+        },
+        {
+          "id": "FEAT-132-ACT-2",
+          "text": "Verify deterministic tests and lint checks for [FEAT-132]",
+          "owner": "antigravity",
+          "done": false
+        }
+      ],
+      "annotations": {
+        "annotatedAt": "2026-11-24T09:25:34.273Z",
+        "complexityTier": "tier3_two_stage_plan",
+        "recommendedPlanModel": "Gemini 4 Argon (High) / Gemini 4 Carbon (High)",
+        "recommendedCodeModel": "Gemini 4 Neon (Medium) / Claude Sonnet 5.5 (Medium)",
+        "estimatedSavings": "55%–80% via Two-Stage Split Routing (Plan -> READY -> Code)"
+      },
+      "branch": "memory_bank_skills",
+      "worktree": "memory_bank_skills",
+      "activeBranches": [
+        "memory_bank_skills"
+      ],
+      "startedAt": "2026-11-24T09:25:34.941Z",
+      "waitingOn": "Complete implementation and verification for Package All Memory Bank Features into Standalone Skills & Plan Archiving (v2.1.0)"
+    },
+    {
+      "id": "FEAT-133",
+      "type": "feature",
+      "title": "Package All Memory Bank Features into Standalone Skills, Plan Archiving & Trickle-Up Archive (v2.1.0)",
+      "status": "in_progress",
+      "liveActivity": "coding",
+      "plannedAt": "2026-11-24T09:28:08.411Z",
+      "priority": "medium",
+      "components": [
+        "docs/CREDITS_CHEATSHEET.md",
+        "bin/cli.mjs",
+        "scripts/backlog.mjs",
+        "templates/scripts/backlog.mjs",
+        "skills/minit/SKILL.md",
+        ".agents/skills/minit/SKILL.md",
+        "skills/mbacklog/SKILL.md",
+        "skills/mbacklog/references/BACKLOG_GUIDE.md",
+        "skills/mplan/SKILL.md",
+        "skills/mplan/references/PLANNING_GUIDE.md",
+        "skills/mcontext/SKILL.md",
+        "scripts/build-skills.mjs",
+        ".claude-plugin/plugin.json",
+        ".claude-plugin/marketplace.json",
+        "package.json"
+      ],
+      "attachments": [],
+      "description": "Package all new Memory Bank features—including upstream features merged into `main` since our initial packaging plan—into our standalone cross-agent **Agent Skills suite** (for Agensi.io, Claude Code, Cursor, GitHub Copilot, Codex, Antigravity, and 20+ agent harnesses) while maintaining strict byte parity, zero external dependencies, and dual-sync compatibil",
+      "spec": "Package all new Memory Bank features—including upstream features merged into `main` since our initial packaging plan—into our standalone cross-agent **Agent Skills suite** (for Agensi.io, Claude Code, Cursor, GitHub Copilot, Codex, Antigravity, and 20+ agent harnesses) while maintaining strict byte parity, zero external dependencies, and dual-sync compatibil",
+      "acceptanceCriteria": [
+        "Complete implementation and verification for Package All Memory Bank Features into Standalone Skills, Plan Archiving & Trickle-Up Archive (v2.1.0)",
+        "Verify deterministic tests and lint checks for [FEAT-133]"
+      ],
+      "stateHistory": [
+        {
+          "status": "ready",
+          "activity": "awaiting_approval",
+          "at": "2026-11-24T09:28:08.412Z"
+        },
+        {
+          "status": "in_progress",
+          "activity": "coding",
+          "at": "2026-11-24T09:28:09.072Z"
+        }
+      ],
+      "actionItems": [
+        {
+          "id": "FEAT-133-ACT-1",
+          "text": "Complete implementation and verification for Package All Memory Bank Features into Standalone Skills, Plan Archiving & Trickle-Up Archive (v2.1.0)",
+          "owner": "antigravity",
+          "done": false
+        },
+        {
+          "id": "FEAT-133-ACT-2",
+          "text": "Verify deterministic tests and lint checks for [FEAT-133]",
+          "owner": "antigravity",
+          "done": false
+        }
+      ],
+      "annotations": {
+        "annotatedAt": "2026-11-24T09:28:08.412Z",
+        "complexityTier": "tier3_two_stage_plan",
+        "recommendedPlanModel": "Gemini 4 Argon (High) / Gemini 4 Carbon (High)",
+        "recommendedCodeModel": "Gemini 4 Neon (Medium) / Claude Sonnet 5.5 (Medium)",
+        "estimatedSavings": "55%–80% via Two-Stage Split Routing (Plan -> READY -> Code)"
+      },
+      "branch": "memory_bank_skills",
+      "worktree": "memory_bank_skills",
+      "activeBranches": [
+        "memory_bank_skills"
+      ],
+      "startedAt": "2026-11-24T09:28:09.072Z",
+      "waitingOn": "Complete implementation and verification for Package All Memory Bank Features into Standalone Skills, Plan Archiving & Trickle-Up Archive (v2.1.0)"
     }
   ],
   "milestones": [
@@ -1031,7 +1509,10 @@
   ],
   "meta": {
     "effortLevel": "low",
-    "effortUpdatedAt": "2026-10-31T01:38:26.918Z"
+    "effortUpdatedAt": "2026-10-31T01:38:26.918Z",
+    "lastBrainDir": "/Users/jbb/.gemini/antigravity/brain/4e89ab3c-d888-44fb-9e85-2078259f0279"
   },
-  "activePlanTaskIds": []
+  "activePlanTaskIds": [
+    "FEAT-133"
+  ]
 }

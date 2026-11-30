@@ -367,6 +367,132 @@ This board tracks active development tickets, feature backlogs, architecture ini
 
 ---
 
+### FEAT-125: Repackage Memory Bank into 11 Standalone Cross-Agent Skills (Agensi.io)
+- **Status:** Completed (`DONE`)
+- **Priority:** High
+- **Components:** `skills/`, `lib/workspace-utils.mjs`, `scripts/build-skills.mjs`, `bin/cli.mjs`, `.claude-plugin/`
+- **Description:** Convert antigravity-memory-bank commands and skills into 11 self-contained m*-prefixed Agent Skills for Agensi.io and 20+ agents while preserving bin/cli.mjs compatibility
+- **Technical Specification:**
+  Convert antigravity-memory-bank commands and skills into 11 self-contained m*-prefixed Agent Skills for Agensi.io and 20+ agents while preserving bin/cli.mjs compatibility
+
+---
+
+### FEAT-126: Phase A: Cross-Agent Workspace Resolver & Core Library Refactor
+- **Status:** Completed (`DONE`)
+- **Priority:** High
+- **Components:** `skills/`, `lib/workspace-utils.mjs`, `scripts/build-skills.mjs`, `bin/cli.mjs`, `.claude-plugin/`
+- **Description:** Atomic sub-ticket split from [FEAT-125] (Repackage Memory Bank into 11 Standalone Cross-Agent Skills (Agensi.io)): Phase A: Cross-Agent Workspace Resolver & Core Library Refactor
+- **Technical Specification:**
+  Atomic sub-ticket split from [FEAT-125] (Repackage Memory Bank into 11 Standalone Cross-Agent Skills (Agensi.io)): Phase A: Cross-Agent Workspace Resolver & Core Library Refactor
+- **Acceptance Criteria:**
+  - [x] Complete implementation for Phase A: Cross-Agent Workspace Resolver & Core Library Refactor
+  - [x] Verify deterministic tests and lint checks for [FEAT-126]
+
+---
+
+### FEAT-127: Phase B: 11 Self-Contained m* Skills, Packager & Marketplace Manifests
+- **Status:** Completed (`DONE`)
+- **Priority:** High
+- **Components:** `skills/`, `lib/workspace-utils.mjs`, `scripts/build-skills.mjs`, `bin/cli.mjs`, `.claude-plugin/`
+- **Description:** Atomic sub-ticket split from [FEAT-125] (Repackage Memory Bank into 11 Standalone Cross-Agent Skills (Agensi.io)): Phase B: 11 Self-Contained m* Skills, Packager & Marketplace Manifests
+- **Technical Specification:**
+  Atomic sub-ticket split from [FEAT-125] (Repackage Memory Bank into 11 Standalone Cross-Agent Skills (Agensi.io)): Phase B: 11 Self-Contained m* Skills, Packager & Marketplace Manifests
+- **Acceptance Criteria:**
+  - [x] Complete implementation for Phase B: 11 Self-Contained m* Skills, Packager & Marketplace Manifests
+  - [x] Verify deterministic tests and lint checks for [FEAT-127]
+
+---
+
+### FEAT-128: Phase C: Thin bin/cli.mjs Compatibility, Cross-Agent Adapters & Docs
+- **Status:** Completed (`DONE`)
+- **Priority:** High
+- **Components:** `skills/`, `lib/workspace-utils.mjs`, `scripts/build-skills.mjs`, `bin/cli.mjs`, `.claude-plugin/`
+- **Description:** Atomic sub-ticket split from [FEAT-125] (Repackage Memory Bank into 11 Standalone Cross-Agent Skills (Agensi.io)): Phase C: Thin bin/cli.mjs Compatibility, Cross-Agent Adapters & Docs
+- **Technical Specification:**
+  Atomic sub-ticket split from [FEAT-125] (Repackage Memory Bank into 11 Standalone Cross-Agent Skills (Agensi.io)): Phase C: Thin bin/cli.mjs Compatibility, Cross-Agent Adapters & Docs
+- **Acceptance Criteria:**
+  - [x] Complete implementation for Phase C: Thin bin/cli.mjs Compatibility, Cross-Agent Adapters & Docs
+  - [x] Verify deterministic tests and lint checks for [FEAT-128]
+
+---
+
+### FEAT-129: Phase D: Validation, Parity & Standalone Skill Isolation Tests
+- **Status:** Completed (`DONE`)
+- **Priority:** High
+- **Components:** `skills/`, `lib/workspace-utils.mjs`, `scripts/build-skills.mjs`, `bin/cli.mjs`, `.claude-plugin/`
+- **Description:** Atomic sub-ticket split from [FEAT-125] (Repackage Memory Bank into 11 Standalone Cross-Agent Skills (Agensi.io)): Phase D: Validation, Parity & Standalone Skill Isolation Tests
+- **Technical Specification:**
+  Atomic sub-ticket split from [FEAT-125] (Repackage Memory Bank into 11 Standalone Cross-Agent Skills (Agensi.io)): Phase D: Validation, Parity & Standalone Skill Isolation Tests
+- **Acceptance Criteria:**
+  - [x] Complete implementation for Phase D: Validation, Parity & Standalone Skill Isolation Tests
+  - [x] Verify deterministic tests and lint checks for [FEAT-129]
+
+---
+
+### FEAT-130: Package all new Memory Bank features into skills
+- **Status:** Completed (`DONE`)
+- **Priority:** High
+- **Components:** `scripts/build-skills.mjs`, `scripts/lint-memory.mjs`, `scripts/sync-memory-context.mjs`, `skills/mbacklog/SKILL.md`
+- **Description:** Package all new Memory Bank features into skills
+- **Technical Specification:**
+  Package all new Memory Bank features into skills
+- **Acceptance Criteria:**
+  - [x] Implement and verify Package all new Memory Bank features into skills across scripts/build-skills.mjs, scripts/lint-memory.mjs, scripts/sync-memory-context.mjs, skills/mbacklog/SKILL.md
+  - [x] Pass deterministic lint, typecheck, and automated test verification (npm test)
+
+---
+
+### FEAT-131: Package All Memory Bank Features into Standalone Skills (v2.1.0)
+- **Status:** In Progress (`IN_PROGRESS`)
+- **Priority:** Medium
+- **Components:** `docs/CREDITS_CHEATSHEET.md`, `bin/cli.mjs`, `skills/minit/SKILL.md`, `.agents/skills/minit/SKILL.md`, `skills/mbacklog/SKILL.md`, `skills/mbacklog/references/BACKLOG_GUIDE.md`, `skills/mplan/SKILL.md`, `skills/mplan/references/PLANNING_GUIDE.md`, `skills/mcontext/SKILL.md`, `scripts/build-skills.mjs`, `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `package.json`, `tests/cli-e2e.test.mjs`, `scripts/backlog.mjs`
+- **Description:** Since the initial packaging of Memory Bank into 11 standalone `m*` skills (`FEAT-125`..`FEAT-129`), the upstream Memory Bank project evolved rapidly with major capabilities across several commits:
+- **Technical Specification:**
+  Since the initial packaging of Memory Bank into 11 standalone `m*` skills (`FEAT-125`..`FEAT-129`), the upstream Memory Bank project evolved rapidly with major capabilities across several commits:
+- **Acceptance Criteria:**
+  - [ ] Complete implementation and verification for Package All Memory Bank Features into Standalone Skills (v2.1.0)
+  - [ ] Verify deterministic tests and lint checks for [FEAT-131]
+- **Waiting On:** Complete implementation and verification for Package All Memory Bank Features into Standalone Skills (v2.1.0)
+- **Action Items (Waiting On):**
+  - [ ] **(🤖 Antigravity)** Complete implementation and verification for Package All Memory Bank Features into Standalone Skills (v2.1.0)
+  - [ ] **(🤖 Antigravity)** Verify deterministic tests and lint checks for [FEAT-131]
+
+---
+
+### FEAT-132: Package All Memory Bank Features into Standalone Skills & Plan Archiving (v2.1.0)
+- **Status:** In Progress (`IN_PROGRESS`)
+- **Priority:** Medium
+- **Components:** `docs/CREDITS_CHEATSHEET.md`, `bin/cli.mjs`, `scripts/backlog.mjs`, `templates/scripts/backlog.mjs`, `skills/minit/SKILL.md`, `.agents/skills/minit/SKILL.md`, `skills/mbacklog/SKILL.md`, `skills/mbacklog/references/BACKLOG_GUIDE.md`, `skills/mplan/SKILL.md`, `skills/mplan/references/PLANNING_GUIDE.md`, `skills/mcontext/SKILL.md`, `scripts/build-skills.mjs`, `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `package.json`
+- **Description:** Package all new Memory Bank features—including upstream features merged into `main` since our initial packaging plan—into our standalone cross-agent **Agent Skills suite** (for Agensi.io, Claude Code, Cursor, GitHub Copilot, Codex, Antigravity, and 20+ agent harnesses) while maintaining strict byte parity, zero external dependencies, and dual-sync compatibil
+- **Technical Specification:**
+  Package all new Memory Bank features—including upstream features merged into `main` since our initial packaging plan—into our standalone cross-agent **Agent Skills suite** (for Agensi.io, Claude Code, Cursor, GitHub Copilot, Codex, Antigravity, and 20+ agent harnesses) while maintaining strict byte parity, zero external dependencies, and dual-sync compatibil
+- **Acceptance Criteria:**
+  - [ ] Complete implementation and verification for Package All Memory Bank Features into Standalone Skills & Plan Archiving (v2.1.0)
+  - [ ] Verify deterministic tests and lint checks for [FEAT-132]
+- **Waiting On:** Complete implementation and verification for Package All Memory Bank Features into Standalone Skills & Plan Archiving (v2.1.0)
+- **Action Items (Waiting On):**
+  - [ ] **(🤖 Antigravity)** Complete implementation and verification for Package All Memory Bank Features into Standalone Skills & Plan Archiving (v2.1.0)
+  - [ ] **(🤖 Antigravity)** Verify deterministic tests and lint checks for [FEAT-132]
+
+---
+
+### FEAT-133: Package All Memory Bank Features into Standalone Skills, Plan Archiving & Trickle-Up Archive (v2.1.0)
+- **Status:** In Progress (`IN_PROGRESS`)
+- **Priority:** Medium
+- **Components:** `docs/CREDITS_CHEATSHEET.md`, `bin/cli.mjs`, `scripts/backlog.mjs`, `templates/scripts/backlog.mjs`, `skills/minit/SKILL.md`, `.agents/skills/minit/SKILL.md`, `skills/mbacklog/SKILL.md`, `skills/mbacklog/references/BACKLOG_GUIDE.md`, `skills/mplan/SKILL.md`, `skills/mplan/references/PLANNING_GUIDE.md`, `skills/mcontext/SKILL.md`, `scripts/build-skills.mjs`, `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `package.json`
+- **Description:** Package all new Memory Bank features—including upstream features merged into `main` since our initial packaging plan—into our standalone cross-agent **Agent Skills suite** (for Agensi.io, Claude Code, Cursor, GitHub Copilot, Codex, Antigravity, and 20+ agent harnesses) while maintaining strict byte parity, zero external dependencies, and dual-sync compatibil
+- **Technical Specification:**
+  Package all new Memory Bank features—including upstream features merged into `main` since our initial packaging plan—into our standalone cross-agent **Agent Skills suite** (for Agensi.io, Claude Code, Cursor, GitHub Copilot, Codex, Antigravity, and 20+ agent harnesses) while maintaining strict byte parity, zero external dependencies, and dual-sync compatibil
+- **Acceptance Criteria:**
+  - [ ] Complete implementation and verification for Package All Memory Bank Features into Standalone Skills, Plan Archiving & Trickle-Up Archive (v2.1.0)
+  - [ ] Verify deterministic tests and lint checks for [FEAT-133]
+- **Waiting On:** Complete implementation and verification for Package All Memory Bank Features into Standalone Skills, Plan Archiving & Trickle-Up Archive (v2.1.0)
+- **Action Items (Waiting On):**
+  - [ ] **(🤖 Antigravity)** Complete implementation and verification for Package All Memory Bank Features into Standalone Skills, Plan Archiving & Trickle-Up Archive (v2.1.0)
+  - [ ] **(🤖 Antigravity)** Verify deterministic tests and lint checks for [FEAT-133]
+
+---
+
 ## 2. Active Quality Assurance & Release Validation
 
 ### FEAT-111: Automated Zero-Dependency E2E CLI Test Suite (init, upgrade, sync, export, uninstall)
