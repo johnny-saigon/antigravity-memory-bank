@@ -4,7 +4,7 @@
 > [!NOTE]
 > **Correlated Backlog & Planning Mode**: Automatically synchronized with [`docs/backlog.json`](file:///Users/jbb/Documents/antigravity-memory-bank/docs/backlog.json), [`implementation_plan.md`](file:///Users/jbb/Documents/antigravity-memory-bank/docs/planning/implementation_plan.md), and [`walkthrough.md`](file:///Users/jbb/Documents/antigravity-memory-bank/docs/planning/walkthrough.md).
 > - **Current Phase**: v1.5 Unified Canonical Living Documentation Hierarchy & Deep Universal Harvester (`FEAT-121`), Hexagonal `user-profile` Brick (`FEAT-120`), & Correlated 3-Artifact Planning Mode (`22/22` backlog tickets `DONE`).
-> - **Backlog Progress**: `79/79` tickets completed (`0` in progress, `0` queued).
+> - **Backlog Progress**: `80/80` tickets completed (`0` in progress, `0` queued).
 
 ## 1. Context Discovery & Architectural Baseline
 - [x] Ingest Three-Tier Memory Hierarchy (`~/.gemini/GEMINI.md`, `.agents/rules/infra.md`, `memory-bank/*.md`)
@@ -12,8 +12,9 @@
 - [x] Correlate local operational backlog (`docs/backlog.json`) with 3-Artifact Planning Mode (`task.md`, `implementation_plan.md`, `walkthrough.md`)
 
 ## 2. Active Sprint & Planning Focus (`In Progress`)
-- [x] All currently tracked backlog tickets in `docs/backlog.json` are completed and verified.
-- [ ] Capture next feature wave via `npm run backlog add "<title>"` or the Review pane Kanban (`backlog.html`).
+- [/] **[FEAT-157] Global /start-all skill and CLI fleet start across the entire Memory Bank fleet** (`HIGH`) — Target: `bin/cli.mjs`, `skills/start-all/SKILL.md`, `.agents/skills/start-all/SKILL.md`, `scripts/lint-memory.mjs`, `AGENTS.md`, `templates/AGENTS.md.tpl`, `tests/cli-e2e.test.mjs`
+  - [x] **(🤖 Antigravity)** Implement and verify Global /start feature across the entire Memory Bank fleet (fleet start & /start --fleet) across scripts/lint-memory.mjs, scripts/sync-memory-context.mjs
+  - [x] **(🤖 Antigravity)** Pass deterministic lint, typecheck, and automated test verification (npm test)
 
 ## 3. Queued Backlog & Next Implementation Wave (`To-Do`)
 - *(No pending `todo` tickets — backlog is 100% clear)*
@@ -98,3 +99,4 @@
 - [x] **[BUG-155]** Fix auto-proceed hook promoting all sibling READY tickets in multi-ticket plans when a subset is already IN PROGRESS
 - [x] **[FEAT-155]** Fix 94% runaway CPU burn in backlog.mjs serve caused by uncached full-disk transcript.jsonl scanning and git subprocesses on every 1.5s GET /api/backlog poll
 - [x] **[FEAT-156]** Enforce immutable non-intrusiveness rule: upgrade, fleet upgrade, and background sync hooks must never move, archive, overwrite, or scaffold project repository files
+- [x] **[FEAT-157]** Global /start-all skill and CLI fleet start across the entire Memory Bank fleet

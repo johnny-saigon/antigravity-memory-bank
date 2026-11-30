@@ -1,6 +1,6 @@
 {
   "version": "1.0.0",
-  "lastUpdated": "2026-11-29T16:31:36.292Z",
+  "lastUpdated": "2026-11-30T00:32:34.454Z",
   "project": "antigravity-memory-bank",
   "tasks": [
     {
@@ -3864,7 +3864,18 @@
   "meta": {
     "effortLevel": "low",
     "effortUpdatedAt": "2026-10-31T01:38:26.918Z",
-    "lastBrainDir": "/Users/jbb/.gemini/antigravity/brain/d222142b-b47b-4025-801b-a66363a5c9ab"
+    "lastBrainDir": "/Users/jbb/.gemini/antigravity/brain/d222142b-b47b-4025-801b-a66363a5c9ab",
+    "trickleUpHistory": [
+      {
+        "relFile": "scripts/lint-memory.mjs",
+        "project": "BleedingEdgeDesign",
+        "author": "jbb-apps",
+        "targets": [
+          "scripts/lint-memory.mjs"
+        ],
+        "acceptedAt": "2026-11-29T19:12:35.070Z"
+      }
+    ]
   },
   "activePlanTaskIds": [
     "FEAT-157"

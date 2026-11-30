@@ -34,7 +34,6 @@ flowchart LR
 <!-- ag-section:logical-features:start -->
 | Feature ID | Capability / Title | Status | Target Components |
 | :--- | :--- | :--- | :--- |
-| **`FEAT-146`** | Multi-Ticket Selection on TO DO & READY Columns with Google Orchestrator Simultaneous Batch Plan/Code Execution | 🟢 DONE | `bricks/user-profile/core/oauth/google.verifier.ts` |
 | **`FEAT-147`** | Consistent Child Ticket Creation & Naming (FEAT-xxx-ACT-1) for Planned Parent Tickets | 🟢 DONE | — |
 | **`FEAT-148`** | Native Antigravity Memory Bank MCP App Plugin (SEP-1865) & 5-Tab Control Plane | 🟢 DONE | `scripts/lint-memory.mjs`, `scripts/sync-memory-context.mjs`, `bricks/user-profile/platforms/ios/headless/NativeSocialOAuthCoordinator.swift` |
 | **`FEAT-148-ACT-1`** | 1. [FEAT-148-ACT-1] Plugin Bundle, Build Pipeline & MCP Server Core | 🟢 DONE | — |
@@ -54,6 +53,7 @@ flowchart LR
 | **`FEAT-154`** | Fix PLAN/CODE dispatch via Antigravity ConversationService and never lock READY ticket when dispatch fails | 🟢 DONE | `scripts/backlog.mjs`, `templates/scripts/backlog.mjs`, `tests/cli-e2e.test.mjs` |
 | **`FEAT-155`** | Fix 94% runaway CPU burn in backlog.mjs serve caused by uncached full-disk transcript.jsonl scanning and git subprocesses on every 1.5s GET /api/backlog poll | 🟢 DONE | `scripts/backlog.mjs`, `templates/scripts/backlog.mjs`, `tests/cli-e2e.test.mjs` |
 | **`FEAT-156`** | Enforce immutable non-intrusiveness rule: upgrade, fleet upgrade, and background sync hooks must never move, archive, overwrite, or scaffold project repository files | 🟢 DONE | `scripts/sync-living-docs.mjs`, `scripts/sync-memory-context.mjs`, `bricks/user-profile/platforms/web/themed-ui/UserProfileSettingsView.tsx` |
+| **`FEAT-157`** | Global /start-all skill and CLI fleet start across the entire Memory Bank fleet | 🟢 DONE | `bin/cli.mjs`, `skills/start-all/SKILL.md`, `.agents/skills/start-all/SKILL.md` |
 <!-- ag-section:logical-features:end -->
 
 ---

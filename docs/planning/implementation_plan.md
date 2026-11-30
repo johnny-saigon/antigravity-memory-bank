@@ -1,15 +1,12 @@
 <!-- antigravity-planning-sync -->
-# Implementation Plan — Antigravity Memory Bank: Verified Architecture Baseline & Next Sprint Readiness
+# Implementation Plan — Antigravity Memory Bank: [FEAT-157] Global /start-all skill and CLI fleet start across the entire Memory Bank fleet
 
 ## 1. Goal Description
 - **Project North Star**: Production-tested Three-Tier Memory Bank brick, Zero-Token Backlog Engine, and Antigravity Plugin for autonomous AI pair programming.
 - **Current Phase**: v1.5 Unified Canonical Living Documentation Hierarchy & Deep Universal Harvester (`FEAT-121`), Hexagonal `user-profile` Brick (`FEAT-120`), & Correlated 3-Artifact Planning Mode (`22/22` backlog tickets `DONE`).
 - **Sprint Objective**: Dogfood the Three-Tier Memory Bank, Canonical Living Documentation Hierarchy & Deep Universal Harvester (`docs/INDEX.md` + 4 Pillars), Pluggable Hexagonal Bricks (`bricks/user-profile`), and Decoupled Zero-Token Backlog Engine while keeping upstream templates 100% byte-identical and synchronized across all 5 repositories (`antigravity-memory-bank`, `SnapCal`, `BinaryDay`, `RemoveBackGround`, `wiro`).
-- **Planning Scope (`BASELINE`)**:
-  - **[FEAT-156] Enforce immutable non-intrusiveness rule: upgrade, fleet upgrade, and background sync hooks must never move, archive, overwrite, or scaffold project repository files** (`HIGH` · Status: `done`): Implement and verify according to project architecture invariants.
-  - **[FEAT-155] Fix 94% runaway CPU burn in backlog.mjs serve caused by uncached full-disk transcript.jsonl scanning and git subprocesses on every 1.5s GET /api/backlog poll** (`HIGH` · Status: `done`): GET /api/backlog (polled every 1.5s by backlog.html) synchronously called findTargetBrainDirs() TWICE per request (inside loadBacklog->selfHealPlanTicketsIntoBacklog and loadActiveImplementationPlanData), reading every brain directory's full multi-megabyte transcript.jsonl from disk, running global regex + fs.existsSync loops, and spawning 3 synchronous git subprocesses in detectGitWorktreeContext() on every poll.
-  - **[BUG-155] Fix auto-proceed hook promoting all sibling READY tickets in multi-ticket plans when a subset is already IN PROGRESS** (`HIGH` · Status: `done`): When implementation_plan.md plans multiple tickets (e.g. FEAT-119..126 in SaigonSystems) and the user runs /backlog-start on a subset (FEAT-119, FEAT-120), PostToolUse and the git-status safety net in scripts/sync-memory-context.mjs (lines ~805-814 & ~914-939) still see remaining READY tickets in activePlanTaskIds and run `scripts/backlog.mjs proceed --quiet`, dragging all unstarted sibling READY tickets into IN PROGRESS. Fix: skip auto-proceed whenever any active ticket is already in_progress/testing, keep explicit start/proceed scoped to requested IDs, and add unit + E2E non-regression tests.
-  - **[FEAT-154] Fix PLAN/CODE dispatch via Antigravity ConversationService and never lock READY ticket when dispatch fails** (`HIGH` · Status: `done`): Clicking PLAN on a TO DO ticket failed osascript with -25211 (assistive access denied) yet still locked the ticket in READY. Dispatch via native Antigravity ConversationService/CreateConversation (with automatic projectId discovery and /api/register-context) and revert/skip locking whenever prompt dispatch fails.
+- **Planning Scope (`FOCUSED`)**:
+  - **[FEAT-157] Global /start-all skill and CLI fleet start across the entire Memory Bank fleet** (`HIGH` · Status: `done`): Implement /start-all global and workspace skill plus npx antigravity-memory-bank fleet start (and start-all alias) to execute non-intrusive /clear & /compact pre-flight, watermark reset, and unified Fleet Status & Backlog Matrix reporting across all Memory Bank repositories and linked worktrees.
 
 ## 2. User Review Required
 > [!IMPORTANT]
@@ -21,44 +18,19 @@
 > - **Package Whitelist (`"files"`)**: `package.json` strictly restricts published package contents to `bin/`, `lib/`, `rules/`, `scripts/`, `skills/`, `templates/`, `plugin.json`, and `install.sh`, excluding dogfood files (`memory-bank/`, `docs/`, `.agents/`, `AGENTS.md`).
 
 ## 3. Proposed Changes
-### [FEAT-156] Enforce immutable non-intrusiveness rule: upgrade, fleet upgrade, and background sync hooks must never move, archive, overwrite, or scaffold project repository files *(Completed & Verified Baseline)*
+### [FEAT-157] Global /start-all skill and CLI fleet start across the entire Memory Bank fleet
+- **Specification**: Global /start feature across the entire Memory Bank fleet (fleet start & /start --fleet)
 - **Component Modifications (Dependencies First)**:
-  - `[VERIFIED]` [sync-living-docs.mjs](file:///Users/jbb/Documents/antigravity-memory-bank/scripts/sync-living-docs.mjs) (`scripts/sync-living-docs.mjs`)
-  - `[VERIFIED]` [sync-memory-context.mjs](file:///Users/jbb/Documents/antigravity-memory-bank/scripts/sync-memory-context.mjs) (`scripts/sync-memory-context.mjs`)
-  - `[VERIFIED]` [UserProfileSettingsView.tsx](file:///Users/jbb/Documents/antigravity-memory-bank/bricks/user-profile/platforms/web/themed-ui/UserProfileSettingsView.tsx) (`bricks/user-profile/platforms/web/themed-ui/UserProfileSettingsView.tsx`)
+  - `[MODIFY]` [cli.mjs](file:///Users/jbb/Documents/antigravity-memory-bank/bin/cli.mjs) (`bin/cli.mjs`)
+  - `[MODIFY]` [SKILL.md](file:///Users/jbb/Documents/antigravity-memory-bank/skills/start-all/SKILL.md) (`skills/start-all/SKILL.md`)
+  - `[MODIFY]` [SKILL.md](file:///Users/jbb/Documents/antigravity-memory-bank/.agents/skills/start-all/SKILL.md) (`.agents/skills/start-all/SKILL.md`)
+  - `[MODIFY]` [lint-memory.mjs](file:///Users/jbb/Documents/antigravity-memory-bank/scripts/lint-memory.mjs) (`scripts/lint-memory.mjs`)
+  - `[MODIFY]` [AGENTS.md](file:///Users/jbb/Documents/antigravity-memory-bank/AGENTS.md) (`AGENTS.md`)
+  - `[MODIFY]` [AGENTS.md.tpl](file:///Users/jbb/Documents/antigravity-memory-bank/templates/AGENTS.md.tpl) (`templates/AGENTS.md.tpl`)
+  - `[MODIFY]` [cli-e2e.test.mjs](file:///Users/jbb/Documents/antigravity-memory-bank/tests/cli-e2e.test.mjs) (`tests/cli-e2e.test.mjs`)
 - **Acceptance Criteria**:
-  - Implement and verify Enforce immutable non-intrusiveness rule: upgrade, fleet upgrade, and background sync hooks must never move, archive, overwrite, or scaffold project repository files across scripts/sync-living-docs.mjs, scripts/sync-memory-context.mjs, bricks/user-profile/platforms/web/themed-ui/UserProfileSettingsView.tsx
-  - Add both a non-regression unit/component test and an E2E test verifying the fix
-
-### [FEAT-155] Fix 94% runaway CPU burn in backlog.mjs serve caused by uncached full-disk transcript.jsonl scanning and git subprocesses on every 1.5s GET /api/backlog poll *(Completed & Verified Baseline)*
-- **Specification**: GET /api/backlog (polled every 1.5s by backlog.html) synchronously called findTargetBrainDirs() TWICE per request (inside loadBacklog->selfHealPlanTicketsIntoBacklog and loadActiveImplementationPlanData), reading every brain directory's full multi-megabyte transcript.jsonl from disk, running global regex + fs.existsSync loops, and spawning 3 synchronous git subprocesses in detectGitWorktreeContext() on every poll.
-- **Component Modifications (Dependencies First)**:
-  - `[VERIFIED]` [backlog.mjs](file:///Users/jbb/Documents/antigravity-memory-bank/scripts/backlog.mjs) (`scripts/backlog.mjs`)
-  - `[VERIFIED]` [backlog.mjs](file:///Users/jbb/Documents/antigravity-memory-bank/templates/scripts/backlog.mjs) (`templates/scripts/backlog.mjs`)
-  - `[VERIFIED]` [cli-e2e.test.mjs](file:///Users/jbb/Documents/antigravity-memory-bank/tests/cli-e2e.test.mjs) (`tests/cli-e2e.test.mjs`)
-- **Acceptance Criteria**:
-  - Implement and verify Fix 94% runaway CPU burn in backlog.mjs serve caused by uncached full-disk transcript.jsonl scanning and git subprocesses on every 1.5s GET /api/backlog poll across scripts/backlog.mjs, templates/scripts/backlog.mjs, tests/cli-e2e.test.mjs
-  - Add both a non-regression unit/component test and an E2E test verifying the fix
-
-### [BUG-155] Fix auto-proceed hook promoting all sibling READY tickets in multi-ticket plans when a subset is already IN PROGRESS *(Completed & Verified Baseline)*
-- **Specification**: When implementation_plan.md plans multiple tickets (e.g. FEAT-119..126 in SaigonSystems) and the user runs /backlog-start on a subset (FEAT-119, FEAT-120), PostToolUse and the git-status safety net in scripts/sync-memory-context.mjs (lines ~805-814 & ~914-939) still see remaining READY tickets in activePlanTaskIds and run `scripts/backlog.mjs proceed --quiet`, dragging all unstarted sibling READY tickets into IN PROGRESS. Fix: skip auto-proceed whenever any active ticket is already in_progress/testing, keep explicit start/proceed scoped to requested IDs, and add unit + E2E non-regression tests.
-- **Component Modifications (Dependencies First)**:
-  - `[VERIFIED]` [sync-memory-context.mjs](file:///Users/jbb/Documents/antigravity-memory-bank/scripts/sync-memory-context.mjs) (`scripts/sync-memory-context.mjs`)
-  - `[VERIFIED]` [backlog.mjs](file:///Users/jbb/Documents/antigravity-memory-bank/scripts/backlog.mjs) (`scripts/backlog.mjs`)
-- **Acceptance Criteria**:
-  - Guard both PostToolUse and git-status auto-proceed paths in scripts/sync-memory-context.mjs to skip `proceed --quiet` whenever any ticket in activePlanTaskIds is already in_progress/testing
-  - Ensure explicit `backlog.mjs start <ID>` / `proceed <IDs>` does not drag unstarted sibling READY tickets into IN PROGRESS
-  - Add dedicated unit/component non-regression test and E2E test verifying multi-ticket plan partial start behavior
-
-### [FEAT-154] Fix PLAN/CODE dispatch via Antigravity ConversationService and never lock READY ticket when dispatch fails *(Completed & Verified Baseline)*
-- **Specification**: Clicking PLAN on a TO DO ticket failed osascript with -25211 (assistive access denied) yet still locked the ticket in READY. Dispatch via native Antigravity ConversationService/CreateConversation (with automatic projectId discovery and /api/register-context) and revert/skip locking whenever prompt dispatch fails.
-- **Component Modifications (Dependencies First)**:
-  - `[VERIFIED]` [backlog.mjs](file:///Users/jbb/Documents/antigravity-memory-bank/scripts/backlog.mjs) (`scripts/backlog.mjs`)
-  - `[VERIFIED]` [backlog.mjs](file:///Users/jbb/Documents/antigravity-memory-bank/templates/scripts/backlog.mjs) (`templates/scripts/backlog.mjs`)
-  - `[VERIFIED]` [cli-e2e.test.mjs](file:///Users/jbb/Documents/antigravity-memory-bank/tests/cli-e2e.test.mjs) (`tests/cli-e2e.test.mjs`)
-- **Acceptance Criteria**:
-  - Implement and verify Fix PLAN/CODE dispatch via Antigravity ConversationService and never lock READY ticket when dispatch fails across scripts/backlog.mjs, templates/scripts/backlog.mjs, tests/cli-e2e.test.mjs
-  - Add both a non-regression unit/component test and an E2E test verifying the fix
+  - Implement and verify Global /start feature across the entire Memory Bank fleet (fleet start & /start --fleet) across scripts/lint-memory.mjs, scripts/sync-memory-context.mjs
+  - Pass deterministic lint, typecheck, and automated test verification (npm test)
 
 ## 4. Verification Plan
 ### Automated & Deterministic Terminal Verification

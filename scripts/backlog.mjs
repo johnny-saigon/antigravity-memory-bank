@@ -7869,7 +7869,11 @@ function main() {
     }
 
     task.status = newStatus.toLowerCase();
-    if (task.status === 'ready' && !task.plannedAt) {
+    if (task.status === 'todo') {
+      delete task.plannedAt;
+      delete task.planningLocked;
+      task.liveActivity = null;
+    } else if (task.status === 'ready' && !task.plannedAt) {
       task.plannedAt = new Date().toISOString();
     }
     saveBacklog(data);
@@ -8677,6 +8681,7 @@ function main() {
     const rawPositional = args.slice(1).filter(a => !a.startsWith('--') && a !== '-q').join(' ').split(/[\s,]+/).filter(Boolean);
     let targetIds = rawPositional.map(id => id.toUpperCase());
 
+    let skippedReadySiblings = [];
     if (targetIds.length === 0 && Array.isArray(data.activePlanTaskIds) && data.activePlanTaskIds.length > 0) {
       const activePlanTasks = data.activePlanTaskIds
         .map(id => data.tasks.find(task => String(task.id).toUpperCase() === String(id).toUpperCase()))
@@ -8686,28 +8691,35 @@ function main() {
       const readyPlanTasks = activePlanTasks.filter(
         t => (t.status === 'ready' || t.status === 'todo') && !t.planningLocked && t.liveActivity !== 'planning'
       );
-      // BUG-155 Permanent Guard:
-      // If ANY ticket in the plan is already in_progress, testing, or done (e.g. post-completion ad-hoc edits after
-      // finishing a wave), OR if the plan contains multiple tickets (>1), background `--quiet` auto-proceed must
-      // NEVER bulk-promote remaining READY sibling tickets into IN PROGRESS.
+      // BUG-155 & Multi-Ticket Proceed Permanent Guard:
+      // 1. Background `--quiet` auto-proceed must NEVER bulk-promote sibling READY tickets.
+      // 2. Even interactive bare `proceed` (with 0 explicit ticket IDs) must NEVER sweep multiple
+      //    READY tickets into IN PROGRESS at once — promote only the primary staged ticket (`readyPlanTasks[0]`)
+      //    unless the caller explicitly specifies ticket IDs (e.g. `node scripts/backlog.mjs proceed FEAT-133 FEAT-134`).
       if (
-        quietMode &&
-        (hasInProgressSubset || hasCompletedSubset || activePlanTasks.length > 1 || readyPlanTasks.length > 1)
+        (quietMode && (hasInProgressSubset || hasCompletedSubset || activePlanTasks.length > 1 || readyPlanTasks.length > 1)) ||
+        hasInProgressSubset ||
+        hasCompletedSubset
       ) {
+        if (!quietMode && readyPlanTasks.length > 0) {
+          console.log(
+            `ℹ️  Active plan already has in-progress/completed tickets. Left remaining READY ticket(s) untouched: ${readyPlanTasks.map(t => `[${t.id}]`).join(', ')} (pass explicit IDs to start them).`
+          );
+        }
         return;
       }
-      targetIds = readyPlanTasks.map(t => String(t.id).toUpperCase());
+      if (readyPlanTasks.length > 1) {
+        targetIds = [String(readyPlanTasks[0].id).toUpperCase()];
+        skippedReadySiblings = readyPlanTasks.slice(1).map(t => String(t.id).toUpperCase());
+      } else {
+        targetIds = readyPlanTasks.map(t => String(t.id).toUpperCase());
+      }
     }
 
-    if (targetIds.length === 0 && !quietMode) {
-      targetIds = data.tasks
-        .filter(t => t.status === 'ready' && !t.planningLocked && t.liveActivity !== 'planning')
-        .map(t => String(t.id).toUpperCase());
-    }
-
+    // Never sweep arbitrary unrelated READY tickets across the entire backlog when no IDs were provided.
     if (targetIds.length === 0) {
       if (!quietMode) {
-        console.log('ℹ️  No unlocked READY plan tickets found to transition to IN PROGRESS.');
+        console.log('ℹ️  No single active READY plan ticket found. Pass explicit IDs (e.g. `node scripts/backlog.mjs proceed FEAT-133`).');
       }
       return;
     }
@@ -8732,6 +8744,9 @@ function main() {
       ensureDaemonRunning();
       if (!quietMode) {
         console.log(`\n🚀 PROCEED: Moved ${transitioned.map(t => `[${t.id}]`).join(', ')} from READY → IN PROGRESS!`);
+        if (skippedReadySiblings.length > 0) {
+          console.log(`ℹ️  Left sibling READY ticket(s) untouched: ${skippedReadySiblings.map(id => `[${id}]`).join(', ')} (pass explicit IDs to start them).`);
+        }
       }
     } else if (!quietMode) {
       console.log('ℹ️  Active plan tickets are already IN PROGRESS or DONE.');
