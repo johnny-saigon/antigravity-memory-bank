@@ -34,9 +34,6 @@ flowchart LR
 <!-- ag-section:logical-features:start -->
 | Feature ID | Capability / Title | Status | Target Components |
 | :--- | :--- | :--- | :--- |
-| **`FEAT-113`** | Automatic Context & UX/UI .zip Bundle Ingestion in /backlog-start & Backlog Engine | 🟢 DONE | `skills/backlog-start/SKILL.md`, `scripts/backlog.mjs`, `templates/scripts/backlog.mjs` |
-| **`FEAT-114`** | On-the-Fly Lifecycle Hooks (.agents/hooks.json), Zero-Manual-Step Memory Registration & 10-Point Mandatory Ingestion Checklist | 🟢 DONE | `lib/ingestion-checklist.mjs`, `lib/customizations-scraper.mjs`, `scripts/sync-memory-context.mjs` |
-| **`FEAT-115`** | Enforce Strict Live End-to-End Verification Before Ticket Closure Across AGENTS.md & /backlog-start | 🟢 DONE | `AGENTS.md`, `templates/AGENTS.md.tpl`, `rules/AGENTS.md` |
 | **`FEAT-116`** | Correlated 3-Artifact Antigravity Planning Mode (task.md, implementation_plan.md, walkthrough.md) & /backlog-plan Skill | 🟢 DONE | `scripts/backlog.mjs`, `templates/scripts/backlog.mjs`, `skills/backlog-plan/SKILL.md` |
 | **`FEAT-117`** | AI-Native Repository & Root Reorganization Engine (organize) | 🟢 DONE | `lib/repo-organizer.mjs`, `bin/cli.mjs`, `lib/ingestion-checklist.mjs` |
 | **`FEAT-118`** | Antigravity Native Rule Discovery & model_decision Progressive Disclosure | 🟢 DONE | `AGENTS.md`, `.agents/rules/`, `scripts/lint-memory.mjs` |
@@ -54,6 +51,9 @@ flowchart LR
 | **`FEAT-130`** | Add 4th READY (Planned) Column to Backlog Kanban with Auto-Promotion on /backlog-plan & Split | 🟢 DONE | `scripts/backlog.mjs`, `templates/scripts/backlog.mjs` |
 | **`FEAT-131`** | Integrate To-Do -> Ready -> In Progress Lifecycle into Save Credits & AGY Model ROI Engine | 🟢 DONE | `scripts/lint-memory.mjs`, `scripts/backlog.mjs`, `templates/scripts/backlog.mjs` |
 | **`FEAT-132`** | Update Credits CheatSheet, Guides, Skills, E2E Tests & Deploy 4-Column Kanban Across All 10 Projects | 🟢 DONE | `docs/CREDITS_CHEATSHEET.md`, `templates/docs/CREDITS_CHEATSHEET.md`, `docs/BACKLOG_GUIDE.md` |
+| **`FEAT-133`** | Full Git Worktree Support & Memory Bank Activation in memory_bank_video_plan | 🟢 DONE | `bin/cli.mjs`, `lib/customizations-scraper.mjs`, `templates/git/hooks/post-commit.tpl` |
+| **`FEAT-134`** | Substack & YouTube Video Script, Storyboard, invideo Model Guide & Digital Twin Blueprint | 🟢 DONE | `docs/video/SUBSTACK_YOUTUBE_VIDEO_SCRIPT.md` |
+| **`FEAT-135`** | Interactive 16:9 Broadcast Video Showcase Studio, Digital Twin Compositor & invideo Timeline Handoff | 🟢 DONE | `scripts/produce-demo-video.mjs`, `docs/video/memory-bank-showcase-studio.html`, `docs/video/invideo-assemble.sh` |
 <!-- ag-section:logical-features:end -->
 
 ---

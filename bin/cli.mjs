@@ -182,6 +182,54 @@ Options:
 `);
 }
 
+function resolveGitPaths(targetDir) {
+  const dotGitPath = path.join(targetDir, '.git');
+  try {
+    const stat = fsSync.statSync(dotGitPath);
+    if (stat.isDirectory()) {
+      return {
+        isGit: true,
+        isWorktree: false,
+        gitDir: dotGitPath,
+        commonDir: dotGitPath,
+        configPath: path.join(dotGitPath, 'config'),
+        hooksDir: path.join(dotGitPath, 'hooks'),
+      };
+    }
+    if (stat.isFile()) {
+      const raw = fsSync.readFileSync(dotGitPath, 'utf8');
+      const match = raw.match(/^gitdir:\s*(.+)$/m);
+      if (match) {
+        const gitDir = path.resolve(targetDir, match[1].trim());
+        let commonDir = gitDir;
+        const commonDirFile = path.join(gitDir, 'commondir');
+        if (fsSync.existsSync(commonDirFile)) {
+          const relCommon = fsSync.readFileSync(commonDirFile, 'utf8').trim();
+          if (relCommon) {
+            commonDir = path.resolve(gitDir, relCommon);
+          }
+        }
+        return {
+          isGit: true,
+          isWorktree: true,
+          gitDir,
+          commonDir,
+          configPath: path.join(commonDir, 'config'),
+          hooksDir: path.join(commonDir, 'hooks'),
+        };
+      }
+    }
+  } catch {}
+  return {
+    isGit: false,
+    isWorktree: false,
+    gitDir: null,
+    commonDir: null,
+    configPath: null,
+    hooksDir: null,
+  };
+}
+
 async function detectProjectContext(targetDir) {
   const detected = {
     name: path.basename(targetDir),
@@ -239,15 +287,19 @@ async function detectProjectContext(targetDir) {
     }
   } catch {}
 
-  const gitConfigPath = path.join(targetDir, '.git', 'config');
-  try {
-    const gitConf = await fs.readFile(gitConfigPath, 'utf8');
+  const gitPaths = resolveGitPaths(targetDir);
+  if (gitPaths.isGit) {
     detected.hasGit = true;
-    const remoteMatch = gitConf.match(/url\s*=\s*.*github\.com[:/]([^/\s]+)\/([^/\s\.]+)(?:\.git)?/i);
-    if (remoteMatch && !detected.hasPackageJson) {
-      detected.name = remoteMatch[2];
-    }
-  } catch {}
+    detected.isWorktree = gitPaths.isWorktree;
+    detected.gitHooksDir = gitPaths.hooksDir;
+    try {
+      const gitConf = await fs.readFile(gitPaths.configPath, 'utf8');
+      const remoteMatch = gitConf.match(/url\s*=\s*.*github\.com[:/]([^/\s]+)\/([^/\s\.]+)(?:\.git)?/i);
+      if (remoteMatch && !detected.hasPackageJson) {
+        detected.name = remoteMatch[2];
+      }
+    } catch {}
+  }
 
   try {
     const mbStat = await fs.stat(path.join(targetDir, 'memory-bank'));
@@ -641,9 +693,11 @@ async function installSyncAndHooks(targetDir, detected) {
     console.log('  ↷ Preserved upstream scripts/sync-memory-context.mjs (self-repository guard)');
   }
 
-  // 2. Install Git post-commit hook if .git/hooks exists
-  const gitHooksDir = path.join(targetDir, '.git/hooks');
+  // 2. Install Git post-commit hook if .git/hooks exists (supports standard clones and git worktrees)
+  const gitPaths = resolveGitPaths(targetDir);
+  const gitHooksDir = gitPaths.hooksDir || path.join(targetDir, '.git/hooks');
   try {
+    await fs.mkdir(gitHooksDir, { recursive: true });
     await fs.access(gitHooksDir);
     const postCommitHookPath = path.join(gitHooksDir, 'post-commit');
     const hookTemplate = path.join(pkgRoot, 'templates/git/hooks/post-commit.tpl');
@@ -824,6 +878,10 @@ async function installSyncAndHooks(targetDir, detected) {
     }
     if (!pkg.scripts['backlog:list']) {
       pkg.scripts['backlog:list'] = 'node scripts/backlog.mjs list';
+      pkgUpdated = true;
+    }
+    if (!pkg.scripts['backlog:children']) {
+      pkg.scripts['backlog:children'] = 'node scripts/backlog.mjs children';
       pkgUpdated = true;
     }
     if (!pkg.scripts['backlog:add']) {

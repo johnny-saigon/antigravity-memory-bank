@@ -39,4 +39,5 @@ This index tracks the real-time status of all living specifications across **Arc
 | Archived File | Consolidated Into Canonical Spec |
 | :--- | :--- |
 | [`archive/BUG_FIX_RECORDS.md`](archive/BUG_FIX_RECORDS.md) | [`quality/BUG_FIX_RECORDS.md`](quality/BUG_FIX_RECORDS.md) |
+| [`archive/SUBSTACK_YOUTUBE_VIDEO_SCRIPT.md`](archive/SUBSTACK_YOUTUBE_VIDEO_SCRIPT.md) | [`quality/TEST_PLAN_AND_SUITES.md`](quality/TEST_PLAN_AND_SUITES.md) |
 <!-- ag-section:archived-legacy-docs:end -->

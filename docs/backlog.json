@@ -1,6 +1,6 @@
 {
   "version": "1.0.0",
-  "lastUpdated": "2026-11-24T06:39:05.461Z",
+  "lastUpdated": "2026-11-30T00:32:35.637Z",
   "project": "antigravity-memory-bank",
   "tasks": [
     {
@@ -1261,6 +1261,118 @@
         }
       ],
       "completedAt": "2026-11-24T06:39:05.294Z"
+    },
+    {
+      "id": "FEAT-133",
+      "type": "feature",
+      "title": "Full Git Worktree Support & Memory Bank Activation in memory_bank_video_plan",
+      "status": "done",
+      "priority": "high",
+      "components": [
+        "bin/cli.mjs",
+        "lib/customizations-scraper.mjs",
+        "templates/git/hooks/post-commit.tpl",
+        "tests/cli-e2e.test.mjs"
+      ],
+      "attachments": [],
+      "description": "Add worktree-aware .git pointer file resolution (resolveGitPaths) in bin/cli.mjs, lib/customizations-scraper.mjs, and templates/git/hooks/post-commit.tpl, run upgrade in this worktree, and add E2E non-regression test.",
+      "spec": "Add worktree-aware .git pointer file resolution (resolveGitPaths) in bin/cli.mjs, lib/customizations-scraper.mjs, and templates/git/hooks/post-commit.tpl, run upgrade in this worktree, and add E2E non-regression test.",
+      "acceptanceCriteria": [],
+      "actionItems": [
+        {
+          "id": "FEAT-133-ACT-1",
+          "text": "Add worktree-aware .git pointer file resolution (resolveGitPaths) in bin/cli.mjs, lib/customizations-scraper.mjs, and templates/git/hooks/post-commit.tpl, run upgrade in this worktree, and add E2E non-regression test.",
+          "owner": "antigravity",
+          "done": true
+        },
+        {
+          "id": "FEAT-133-ACT-2",
+          "text": "Run deterministic & live E2E verification and mark FEAT-133 done",
+          "owner": "antigravity",
+          "done": true
+        }
+      ],
+      "plannedAt": "2026-11-24T07:38:26.803Z",
+      "completedAt": "2026-11-24T07:55:09.264Z",
+      "branch": "memory_bank_video_plan",
+      "worktree": "memory_bank_video_plan",
+      "activeBranches": [
+        "memory_bank_video_plan"
+      ]
+    },
+    {
+      "id": "FEAT-134",
+      "type": "feature",
+      "title": "Substack & YouTube Video Script, Storyboard, invideo Model Guide & Digital Twin Blueprint",
+      "status": "done",
+      "priority": "high",
+      "components": [
+        "docs/video/SUBSTACK_YOUTUBE_VIDEO_SCRIPT.md"
+      ],
+      "attachments": [],
+      "description": "Author docs/video/SUBSTACK_YOUTUBE_VIDEO_SCRIPT.md covering 6 acts (installation, 3-tier & 4-pillar document hierarchy, 0-token idea capture, 4-column drag-and-drop, implementation_plan.md & 4 project testing imperatives, two-stage model switch coding, walkthrough.md test results) plus Seedance 2.5 / ElevenLabs / Digital Twin shooting guide.",
+      "spec": "Author docs/video/SUBSTACK_YOUTUBE_VIDEO_SCRIPT.md covering 6 acts (installation, 3-tier & 4-pillar document hierarchy, 0-token idea capture, 4-column drag-and-drop, implementation_plan.md & 4 project testing imperatives, two-stage model switch coding, walkthrough.md test results) plus Seedance 2.5 / ElevenLabs / Digital Twin shooting guide.",
+      "acceptanceCriteria": [],
+      "actionItems": [
+        {
+          "id": "FEAT-134-ACT-1",
+          "text": "Author docs/video/SUBSTACK_YOUTUBE_VIDEO_SCRIPT.md covering 6 acts (installation, 3-tier & 4-pillar document hierarchy, 0-token idea capture, 4-column drag-and-drop, implementation_plan.md & 4 project testing imperatives, two-stage model switch coding, walkthrough.md test results) plus Seedance 2.5 / ElevenLabs / Digital Twin shooting guide.",
+          "owner": "antigravity",
+          "done": true
+        },
+        {
+          "id": "FEAT-134-ACT-2",
+          "text": "Run deterministic & live E2E verification and mark FEAT-134 done",
+          "owner": "antigravity",
+          "done": true
+        }
+      ],
+      "plannedAt": "2026-11-24T07:38:26.850Z",
+      "completedAt": "2026-11-24T07:55:09.361Z",
+      "branch": "memory_bank_video_plan",
+      "worktree": "memory_bank_video_plan",
+      "activeBranches": [
+        "memory_bank_video_plan"
+      ]
+    },
+    {
+      "id": "FEAT-135",
+      "type": "feature",
+      "title": "Interactive 16:9 Broadcast Video Showcase Studio, Digital Twin Compositor & invideo Timeline Handoff",
+      "status": "done",
+      "priority": "high",
+      "components": [
+        "scripts/produce-demo-video.mjs",
+        "docs/video/memory-bank-showcase-studio.html",
+        "docs/video/invideo-assemble.sh",
+        "package.json",
+        "tests/cli-e2e.test.mjs"
+      ],
+      "attachments": [],
+      "description": "Build scripts/produce-demo-video.mjs, docs/video/memory-bank-showcase-studio.html (6 automated animated acts with live Kanban drag-and-drop, Digital Twin PiP/Split-Screen dock, MediaRecorder export), docs/video/invideo-assemble.sh, package.json script, and E2E test.",
+      "spec": "Build scripts/produce-demo-video.mjs, docs/video/memory-bank-showcase-studio.html (6 automated animated acts with live Kanban drag-and-drop, Digital Twin PiP/Split-Screen dock, MediaRecorder export), docs/video/invideo-assemble.sh, package.json script, and E2E test.",
+      "acceptanceCriteria": [],
+      "actionItems": [
+        {
+          "id": "FEAT-135-ACT-1",
+          "text": "Build scripts/produce-demo-video.mjs, docs/video/memory-bank-showcase-studio.html (6 automated animated acts with live Kanban drag-and-drop, Digital Twin PiP/Split-Screen dock, MediaRecorder export), docs/video/invideo-assemble.sh, package.json script, and E2E test.",
+          "owner": "antigravity",
+          "done": true
+        },
+        {
+          "id": "FEAT-135-ACT-2",
+          "text": "Run deterministic & live E2E verification and mark FEAT-135 done",
+          "owner": "antigravity",
+          "done": true
+        }
+      ],
+      "plannedAt": "2026-11-24T07:38:26.898Z",
+      "completedAt": "2026-11-24T07:55:09.458Z",
+      "branch": "memory_bank_video_plan",
+      "worktree": "memory_bank_video_plan",
+      "activeBranches": [
+        "memory_bank_video_plan"
+      ]
     }
   ],
   "milestones": [
@@ -1282,7 +1394,12 @@
   ],
   "meta": {
     "effortLevel": "low",
-    "effortUpdatedAt": "2026-10-31T01:38:26.918Z"
+    "effortUpdatedAt": "2026-10-31T01:38:26.918Z",
+    "lastBrainDir": "/Users/jbb/.gemini/antigravity/brain/d540b159-1e55-4b88-a90a-456be2480b2b"
   },
-  "activePlanTaskIds": []
+  "activePlanTaskIds": [
+    "FEAT-133",
+    "FEAT-134",
+    "FEAT-135"
+  ]
 }

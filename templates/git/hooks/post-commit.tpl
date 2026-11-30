@@ -3,8 +3,9 @@
 # Automatically updates memory-bank/progress.md and memory-bank/activeContext.md
 # on every commit, without failing the commit.
 
-# Skip during rebase, cherry-pick, or merge to prevent conflict locks
-if [ -d ".git/rebase-merge" ] || [ -d ".git/rebase-apply" ] || [ -f ".git/CHERRY_PICK_HEAD" ] || [ -f ".git/MERGE_HEAD" ]; then
+# Skip during rebase, cherry-pick, or merge to prevent conflict locks (supports standard repos & git worktrees)
+GIT_DIR=$(git rev-parse --git-dir 2>/dev/null || echo ".git")
+if [ -d "$GIT_DIR/rebase-merge" ] || [ -d "$GIT_DIR/rebase-apply" ] || [ -f "$GIT_DIR/CHERRY_PICK_HEAD" ] || [ -f "$GIT_DIR/MERGE_HEAD" ]; then
   exit 0
 fi
 

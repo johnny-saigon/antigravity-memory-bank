@@ -31,6 +31,7 @@
     "memory:uninstall": "node bin/cli.mjs uninstall",
     "backlog": "node scripts/backlog.mjs",
     "backlog:list": "node scripts/backlog.mjs list",
+    "backlog:children": "node scripts/backlog.mjs children",
     "backlog:add": "node scripts/backlog.mjs add",
     "backlog:attach": "node scripts/backlog.mjs attach",
     "backlog:unpack": "node scripts/backlog.mjs unpack",
@@ -46,7 +47,8 @@
     "memory:effort": "node scripts/lint-memory.mjs --effort",
     "memory:clear": "node scripts/lint-memory.mjs --clear",
     "docs:sync": "node scripts/sync-living-docs.mjs",
-    "docs:lint": "node scripts/sync-living-docs.mjs --lint"
+    "docs:lint": "node scripts/sync-living-docs.mjs --lint",
+    "video:studio": "node scripts/produce-demo-video.mjs"
   },
   "keywords": [
     "antigravity",

@@ -447,6 +447,36 @@ This board tracks active development tickets, feature backlogs, architecture ini
 
 ---
 
+### FEAT-133: Full Git Worktree Support & Memory Bank Activation in memory_bank_video_plan
+- **Status:** Completed (`DONE`)
+- **Priority:** High
+- **Components:** `bin/cli.mjs`, `lib/customizations-scraper.mjs`, `templates/git/hooks/post-commit.tpl`, `tests/cli-e2e.test.mjs`
+- **Description:** Add worktree-aware .git pointer file resolution (resolveGitPaths) in bin/cli.mjs, lib/customizations-scraper.mjs, and templates/git/hooks/post-commit.tpl, run upgrade in this worktree, and add E2E non-regression test.
+- **Technical Specification:**
+  Add worktree-aware .git pointer file resolution (resolveGitPaths) in bin/cli.mjs, lib/customizations-scraper.mjs, and templates/git/hooks/post-commit.tpl, run upgrade in this worktree, and add E2E non-regression test.
+
+---
+
+### FEAT-134: Substack & YouTube Video Script, Storyboard, invideo Model Guide & Digital Twin Blueprint
+- **Status:** Completed (`DONE`)
+- **Priority:** High
+- **Components:** `docs/video/SUBSTACK_YOUTUBE_VIDEO_SCRIPT.md`
+- **Description:** Author docs/video/SUBSTACK_YOUTUBE_VIDEO_SCRIPT.md covering 6 acts (installation, 3-tier & 4-pillar document hierarchy, 0-token idea capture, 4-column drag-and-drop, implementation_plan.md & 4 project testing imperatives, two-stage model switch coding, walkthrough.md test results) plus Seedance 2.5 / ElevenLabs / Digital Twin shooting guide.
+- **Technical Specification:**
+  Author docs/video/SUBSTACK_YOUTUBE_VIDEO_SCRIPT.md covering 6 acts (installation, 3-tier & 4-pillar document hierarchy, 0-token idea capture, 4-column drag-and-drop, implementation_plan.md & 4 project testing imperatives, two-stage model switch coding, walkthrough.md test results) plus Seedance 2.5 / ElevenLabs / Digital Twin shooting guide.
+
+---
+
+### FEAT-135: Interactive 16:9 Broadcast Video Showcase Studio, Digital Twin Compositor & invideo Timeline Handoff
+- **Status:** Completed (`DONE`)
+- **Priority:** High
+- **Components:** `scripts/produce-demo-video.mjs`, `docs/video/memory-bank-showcase-studio.html`, `docs/video/invideo-assemble.sh`, `package.json`, `tests/cli-e2e.test.mjs`
+- **Description:** Build scripts/produce-demo-video.mjs, docs/video/memory-bank-showcase-studio.html (6 automated animated acts with live Kanban drag-and-drop, Digital Twin PiP/Split-Screen dock, MediaRecorder export), docs/video/invideo-assemble.sh, package.json script, and E2E test.
+- **Technical Specification:**
+  Build scripts/produce-demo-video.mjs, docs/video/memory-bank-showcase-studio.html (6 automated animated acts with live Kanban drag-and-drop, Digital Twin PiP/Split-Screen dock, MediaRecorder export), docs/video/invideo-assemble.sh, package.json script, and E2E test.
+
+---
+
 ## 2. Active Quality Assurance & Release Validation
 
 ### FEAT-111: Automated Zero-Dependency E2E CLI Test Suite (init, upgrade, sync, export, uninstall)

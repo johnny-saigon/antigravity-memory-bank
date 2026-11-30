@@ -2,9 +2,9 @@
 # Antigravity Memory Bank — Planning & Execution Checklist (`task.md`)
 
 > [!NOTE]
-> **Correlated Backlog & Planning Mode**: Automatically synchronized with [`docs/backlog.json`](file:///Users/jbb/Documents/antigravity-memory-bank/docs/backlog.json), [`implementation_plan.md`](file:///Users/jbb/Documents/antigravity-memory-bank/docs/planning/implementation_plan.md), and [`walkthrough.md`](file:///Users/jbb/Documents/antigravity-memory-bank/docs/planning/walkthrough.md).
+> **Correlated Backlog & Planning Mode**: Automatically synchronized with [`docs/backlog.json`](file:///Users/jbb/.gemini/antigravity/worktrees/antigravity-memory-bank/memory_bank_video_plan/docs/backlog.json), [`implementation_plan.md`](file:///Users/jbb/.gemini/antigravity/worktrees/antigravity-memory-bank/memory_bank_video_plan/docs/planning/implementation_plan.md), and [`walkthrough.md`](file:///Users/jbb/.gemini/antigravity/worktrees/antigravity-memory-bank/memory_bank_video_plan/docs/planning/walkthrough.md).
 > - **Current Phase**: v1.5 Unified Canonical Living Documentation Hierarchy & Deep Universal Harvester (`FEAT-121`), Hexagonal `user-profile` Brick (`FEAT-120`), & Correlated 3-Artifact Planning Mode (`22/22` backlog tickets `DONE`).
-> - **Backlog Progress**: `39/39` tickets completed (`0` in progress, `0` queued).
+> - **Backlog Progress**: `42/42` tickets completed (`0` in progress, `0` queued).
 
 ## 1. Context Discovery & Architectural Baseline
 - [x] Ingest Three-Tier Memory Hierarchy (`~/.gemini/GEMINI.md`, `.agents/rules/infra.md`, `memory-bank/*.md`)
@@ -12,8 +12,15 @@
 - [x] Correlate local operational backlog (`docs/backlog.json`) with 3-Artifact Planning Mode (`task.md`, `implementation_plan.md`, `walkthrough.md`)
 
 ## 2. Active Sprint & Planning Focus (`In Progress`)
-- [x] All currently tracked backlog tickets in `docs/backlog.json` are completed and verified.
-- [ ] Capture next feature wave via `npm run backlog add "<title>"` or the Review pane Kanban (`backlog.html`).
+- [/] **[FEAT-133] Full Git Worktree Support & Memory Bank Activation in memory_bank_video_plan** (`HIGH`) — Target: `bin/cli.mjs`, `lib/customizations-scraper.mjs`, `templates/git/hooks/post-commit.tpl`, `tests/cli-e2e.test.mjs`
+  - [x] **(🤖 Antigravity)** Add worktree-aware .git pointer file resolution (resolveGitPaths) in bin/cli.mjs, lib/customizations-scraper.mjs, and templates/git/hooks/post-commit.tpl, run upgrade in this worktree, and add E2E non-regression test.
+  - [x] **(🤖 Antigravity)** Run deterministic & live E2E verification and mark FEAT-133 done
+- [/] **[FEAT-134] Substack & YouTube Video Script, Storyboard, invideo Model Guide & Digital Twin Blueprint** (`HIGH`) — Target: `docs/video/SUBSTACK_YOUTUBE_VIDEO_SCRIPT.md`
+  - [x] **(🤖 Antigravity)** Author docs/video/SUBSTACK_YOUTUBE_VIDEO_SCRIPT.md covering 6 acts (installation, 3-tier & 4-pillar document hierarchy, 0-token idea capture, 4-column drag-and-drop, implementation_plan.md & 4 project testing imperatives, two-stage model switch coding, walkthrough.md test results) plus Seedance 2.5 / ElevenLabs / Digital Twin shooting guide.
+  - [x] **(🤖 Antigravity)** Run deterministic & live E2E verification and mark FEAT-134 done
+- [/] **[FEAT-135] Interactive 16:9 Broadcast Video Showcase Studio, Digital Twin Compositor & invideo Timeline Handoff** (`HIGH`) — Target: `scripts/produce-demo-video.mjs`, `docs/video/memory-bank-showcase-studio.html`, `docs/video/invideo-assemble.sh`, `package.json`, `tests/cli-e2e.test.mjs`
+  - [x] **(🤖 Antigravity)** Build scripts/produce-demo-video.mjs, docs/video/memory-bank-showcase-studio.html (6 automated animated acts with live Kanban drag-and-drop, Digital Twin PiP/Split-Screen dock, MediaRecorder export), docs/video/invideo-assemble.sh, package.json script, and E2E test.
+  - [x] **(🤖 Antigravity)** Run deterministic & live E2E verification and mark FEAT-135 done
 
 ## 3. Queued Backlog & Next Implementation Wave (`To-Do`)
 - *(No pending `todo` tickets — backlog is 100% clear)*
@@ -58,3 +65,6 @@
 - [x] **[FEAT-130]** Add 4th READY (Planned) Column to Backlog Kanban with Auto-Promotion on /backlog-plan & Split
 - [x] **[FEAT-131]** Integrate To-Do -> Ready -> In Progress Lifecycle into Save Credits & AGY Model ROI Engine
 - [x] **[FEAT-132]** Update Credits CheatSheet, Guides, Skills, E2E Tests & Deploy 4-Column Kanban Across All 10 Projects
+- [x] **[FEAT-133]** Full Git Worktree Support & Memory Bank Activation in memory_bank_video_plan
+- [x] **[FEAT-134]** Substack & YouTube Video Script, Storyboard, invideo Model Guide & Digital Twin Blueprint
+- [x] **[FEAT-135]** Interactive 16:9 Broadcast Video Showcase Studio, Digital Twin Compositor & invideo Timeline Handoff

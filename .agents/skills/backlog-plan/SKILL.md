@@ -5,9 +5,27 @@ description: Structured Antigravity Planning Mode workflow (/backlog-plan FEAT-1
 
 # Backlog-Correlated Planning Mode (`/backlog-plan`)
 
-Triggered when the user invokes `/backlog-plan [TICKET_IDS] [optional_attachments]` (e.g., `/backlog-plan FEAT-101`, `/backlog-plan FEAT-101 @ux-ui.zip`, or `/backlog-plan` in Planning Mode).
+Triggered when the user invokes `/backlog-plan [TICKET_IDS or "<new ticket idea>"] [--model <model_id>] [optional_attachments]` (e.g., `/backlog-plan FEAT-101 --model gemini-4-argon-high`, `/backlog-plan "Add multi-account OAuth"`, or via the **`📐 Plan`** button / **Drag `TO DO` → `READY`** on the Kanban board).
 
-Transforms the agent into an autonomous software architect that explores the codebase, maps dependencies, and aligns with the user on a formal architectural blueprint (`task.md` + `implementation_plan.md`) **before** modifying production code, while keeping 100% correlation with `docs/backlog.json` and `memory-bank/*.md`.
+Transforms the agent into an autonomous software architect that selects the best credit-optimized AGY Planning Model, explores the codebase, drafts `implementation_plan.md` & `task.md`, and places the ticket(s) into the **`READY (Planned)`** column (`status: "ready"`).
+
+> **Strict State-Machine Invariant (`TO DO` → `READY` · Never Auto-`IN PROGRESS`)**:
+> - `/backlog-plan` creates (if new) or promotes existing `TO DO` tickets into the **`READY (Planned)`** column (`status: "ready"`).
+> - **NEVER** transition a ticket to `in_progress` automatically during `/backlog-plan`. A ticket only enters `IN PROGRESS` when the user explicitly triggers coding (`/backlog-start <ID>`, pushing **`💻 Code`** on a `READY` card, or dragging **`READY` → `IN PROGRESS`**).
+
+---
+
+## Phase 0: Credit-Optimal AGY Planning Model Selection (`--model` or `ask_question`)
+
+1. **If `--model <model_id>` Was Passed in the Prompt** (from selecting a model in `backlog.html`'s **`📐 Plan`** or **Drag `TO DO` → `READY`** modal):
+   - Switch the active agent to the user's chosen planning model by calling `swarm({ action: "model", model: "<model_id>" })` (if supported by the active runtime) and proceed immediately to Phase 1 without re-asking.
+2. **If `--model` Was Omitted** (user typed `/backlog-plan ...` directly in the prompt window):
+   - First inspect the ticket's complexity (`node scripts/lint-memory.mjs --advise [TICKET_ID]`), then call **`ask_question`** to present the 4 ranked AGY Planning Model options so the user chooses their preferred credit/quality trade-off:
+     - `(Recommended) Gemini 4 Argon (High) [5–7x · Google Pool] — Best for 3+ file architecture & P0 root-cause planning`
+     - `Gemini 4 Carbon (High) [3.5–4.5x · Google Pool] — Best Q/C balance for 2–3 file backend/OAuth/DB planning`
+     - `Claude Opus 5.5 (High) [6–9x · External Pool] — External quota pool frontier architect & security review`
+     - `Gemini 4 Neon (Medium) [2–3x · Google Pool] — Fast, lightweight plan for 1–2 file UI/feature tickets`
+   - Once the user selects an option, call `swarm({ action: "model", model: "<selected_model_id>" })` and execute Phase 1!
 
 ---
 
@@ -73,11 +91,11 @@ Draft or refine `<brainDir>/implementation_plan.md` (with `RequestFeedback: true
    - Present the `implementation_plan.md` artifact to the user for review (supporting inline Google Docs-style comments or `/fork` for weighing alternative architectures).
    - **Verbose Two-Stage Model Switch Coaching (`To-Do` → `Ready (Planned)` Column)**: Running `npm run backlog plan <ID>` or `npm run backlog split` automatically promotes planned tickets into the **`Ready (Planned)`** column (`status: "ready"`). Explicitly remind the user that because planning credits were invested separately to move the ticket to `READY`, they should now **switch their AGY model picker down** before clicking **Proceed** or running `/backlog-start <ID>` (e.g., from `Gemini 4 Argon (High)` / `Claude Opus 5.5 (High)` down to **`Gemini 4 Neon (Medium/High)`**, **`Gemini 4 Carbon (Medium)`**, or **`Claude Sonnet 5.5 (Medium)`** — or **`Gemini 3.8 Flash (High)`** for simple sub-tickets — saving **`55%–80%` execution credits** while preserving 100% blueprint fidelity). Only recommend **`Orchestrator (Neon/Carbon)`** if executing `3+` independent `READY` sub-tickets in parallel.
    - If the user leaves inline comments or requests adjustments, re-research the affected constraints and update `implementation_plan.md` and `task.md` in place.
-2. **Execution & `walkthrough.md` Closure**:
-   - Once the user clicks **Proceed** or triggers `/backlog-start <TICKET_ID>`:
-     - Execute the approved plan following [`.agents/skills/backlog-start/SKILL.md`](../backlog-start/SKILL.md).
-     - Check off items in `task.md` (`[x]`) in real time as files are modified and verified.
-     - Conclude by updating `<brainDir>/walkthrough.md` and `docs/planning/walkthrough.md` with a summary of all changes made and proof of verification, and mark the ticket `done` via `npm run backlog done <TICKET_ID>` (subject to Live End-to-End Verification Rule #4).
+2. **Execution & `walkthrough.md` Closure (Zero-Skip Live Kanban: `TO DO` → `READY` → `IN PROGRESS` → `DONE`)**:
+   - **Stage 1 (`TO DO` + `🧠 Planning...`)**: At the start of `/plan` or `/backlog-plan` (before drafting), run `node scripts/backlog.mjs stage-plan "<Title>"` via CLI (zero `modifiedFileUris`, so the blue **Proceed** button still renders!) to display the ticket in **`TO DO`** with a pulsing `🧠 Planning...` badge.
+   - **Stage 2 (`TO DO` → `READY` + `⏳ Awaiting Proceed`)**: Writing `<brainDir>/implementation_plan.md` (`RequestFeedback: true`, `0` workspace file edits) triggers the background `PostToolUse` hook to move the ticket to **`READY (Planned)`** (`status: "ready"`, `liveActivity: "awaiting_approval"`).
+   - **Stage 3 (`READY` → `IN PROGRESS` + `⚡ Coding Live...`) — Mandatory Turn 1, Step 0 on `Proceed`**: The VERY FIRST tool call after the user clicks **Proceed** (before reading or editing any code!) MUST run `node scripts/backlog.mjs proceed` (also backed by the `git status` auto-proceed hook safety net) so the ticket visibly moves to **`IN PROGRESS`** (`⚡ Coding Live...`).
+   - **Stage 4 (`IN PROGRESS` → `DONE`)**: Execute the approved plan following [`.agents/skills/backlog-start/SKILL.md`](../backlog-start/SKILL.md), check off `task.md`, update `walkthrough.md`, and run `npm run backlog done <TICKET_ID>` only after tests pass (or `--residual "A|B"` to keep parent collapsed in `IN PROGRESS` with `a/b` children).
 
 > [!CRITICAL]
 > **Antigravity UI "Proceed" Button Invariant (`modifiedFileUris.length === 0`)**:

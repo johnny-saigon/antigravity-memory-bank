@@ -259,6 +259,23 @@ function resolveMcpAuthVerification(serverName, spec, args, resolvedRoot, homeDi
       return { authenticated: true, summary: `✅ AUTHENTICATED (\`~/Library/Application Support/mj\` · Camoufox profile & \`user_id\` ready)` };
     }
   }
+  if (nameLower === 'notebooklm') {
+    const prof = env.NLM_PROFILE || 'default';
+    const profDir = path.join(homeDir, '.notebooklm-mcp-cli', 'profiles', prof);
+    const hasCreds = fsSync.existsSync(path.join(profDir, 'cookies.json')) || fsSync.existsSync(path.join(profDir, 'credentials.enc'));
+    let emailPart = '';
+    const metaFile = path.join(profDir, 'metadata.json');
+    if (fsSync.existsSync(metaFile)) {
+      try {
+        const m = JSON.parse(fsSync.readFileSync(metaFile, 'utf8'));
+        if (m.email) emailPart = ` · \`${m.email}\``;
+      } catch {}
+    }
+    if (hasCreds) {
+      return { authenticated: true, summary: `✅ AUTHENTICATED (\`~/.notebooklm-mcp-cli/profiles/${prof}\`${emailPart} · \`notebooklm-mcp-cli\` ready)` };
+    }
+    return { authenticated: false, summary: `⏳ PENDING LOGIN (\`~/.notebooklm-mcp-cli/profiles/${prof}\` · run \`notebooklm-mcp-cli\` login)` };
+  }
 
   const hasRemoteArg = (args || []).some(a => String(a).includes('mcp-remote') || String(a).startsWith('http'));
   for (const a of args || []) {
@@ -612,6 +629,22 @@ function syncIntegrationsAndCustomizations(rootDir) {
     } catch {}
   }
 
+  // Discover Main + Linked Git Worktrees explicitly (FEAT-141)
+  const worktreeEntries = [];
+  try {
+    const wtRaw = execSync('git worktree list --porcelain', { cwd: resolvedRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    let cur = null;
+    for (const line of wtRaw.split('\n')) {
+      if (line.startsWith('worktree ')) {
+        if (cur) worktreeEntries.push(cur);
+        cur = { path: line.slice('worktree '.length).trim(), branch: 'detached', isMain: worktreeEntries.length === 0 };
+      } else if (line.startsWith('branch refs/heads/') && cur) {
+        cur.branch = line.slice('branch refs/heads/'.length).trim();
+      }
+    }
+    if (cur) worktreeEntries.push(cur);
+  } catch {}
+
   const isSelf = displayProject === 'antigravity-memory-bank';
   const authCount = mcpServers.filter(s => s.authenticated).length;
   const lines = [
@@ -623,6 +656,14 @@ function syncIntegrationsAndCustomizations(rootDir) {
     `- **Workspace Root**: \`${workspaceRootTilde}\` · **Git Remote**: \`${gitRemote}\` (\`${gitBranch}\`)`,
     `- **Directory Layout**: ${topDirs.join(', ') || '`/`'}`
   ];
+
+  if (worktreeEntries.length > 1) {
+    const linkedCount = worktreeEntries.length - 1;
+    const wtFormatted = worktreeEntries
+      .map(w => `${w.isMain ? 'Main' : 'Worktree'} \`[${w.branch}]\` (\`${toTildePath(w.path)}\`)`)
+      .join(' · ');
+    lines.push(`- **Git Worktree Installations (${worktreeEntries.length}: 1 Main + ${linkedCount} Linked)**: ${wtFormatted}`);
+  }
 
   if (!isSelf && siblingRepos.length > 0) {
     lines.push(`- **Colocated Sibling Repos**: ${siblingRepos.join(', ')}`);
@@ -693,46 +734,242 @@ function syncIntegrationsAndCustomizations(rootDir) {
  */
 function distillRecentWorkspaceActivity(rootDir, hookPayload) {
   const touchedFiles = new Set();
-  if (hookPayload && hookPayload.toolCall && hookPayload.toolCall.args) {
-    const tcArgs = hookPayload.toolCall.args;
-    const f = tcArgs.Path || tcArgs.TargetFile || tcArgs.AbsolutePath;
-    if (f) {
-      const fStr = String(f);
-      const base = path.basename(fStr);
-      // Auto-mirror brain planning artifacts (implementation_plan.md, task.md, walkthrough.md) into docs/planning/
-      // AND auto-ingest any planned ticket IDs (`FEAT-*`, `BUG-*`, `UX-*`, `QA-*`) directly into docs/backlog.json
-      if (
-        fStr.includes('/.gemini/antigravity/brain/') &&
-        ['implementation_plan.md', 'task.md', 'walkthrough.md'].includes(base) &&
-        fsSync.existsSync(fStr)
-      ) {
-        try {
-          const planDir = path.join(rootDir, 'docs', 'planning');
-          fsSync.mkdirSync(planDir, { recursive: true });
-          fsSync.copyFileSync(fStr, path.join(planDir, base));
-          if (base === 'implementation_plan.md') {
-            const backlogScriptPath = path.join(rootDir, 'scripts', 'backlog.mjs');
-            if (fsSync.existsSync(backlogScriptPath)) {
-              execSync('node scripts/backlog.mjs render', { cwd: rootDir, stdio: 'ignore' });
+  let justSyncedBrainPlan = false;
+  if (hookPayload) {
+    const rawToolName = String(
+      (hookPayload && (hookPayload.tool_name || hookPayload.toolName || hookPayload.name)) ||
+      (hookPayload && hookPayload.toolCall && (hookPayload.toolCall.name || hookPayload.toolCall.toolName)) ||
+      ''
+    ).trim();
+    const isMutatingCodeTool = /^(write_file|edit_file|replace_file_content|multi_replace_file_content|write_to_file)$/i.test(rawToolName);
+
+    const tcArgs =
+      (hookPayload.toolCall && hookPayload.toolCall.args) ||
+      hookPayload.tool_input ||
+      hookPayload.toolInput ||
+      hookPayload.args ||
+      null;
+    if (tcArgs) {
+      const f = tcArgs.Path || tcArgs.path || tcArgs.TargetFile || tcArgs.AbsolutePath || tcArgs.file_path;
+      if (f) {
+        const fStr = String(f);
+        const base = path.basename(fStr);
+        // Auto-mirror brain planning artifacts (implementation_plan.md, task.md, walkthrough.md) into docs/planning/
+        // AND auto-ingest any planned ticket IDs (`FEAT-*`, `BUG-*`, `UX-*`, `QA-*`) directly into docs/backlog.json
+        if (
+          fStr.includes('/.gemini/antigravity/brain/') &&
+          ['implementation_plan.md', 'task.md', 'walkthrough.md'].includes(base) &&
+          fsSync.existsSync(fStr)
+        ) {
+          try {
+            const rawArtifact = fsSync.readFileSync(fStr, 'utf8');
+            let realRootForArtifact = path.resolve(rootDir);
+            try { realRootForArtifact = fsSync.realpathSync(realRootForArtifact); } catch {}
+            // Strict worktree/workspace path check: only mirror if artifact references this exact rootDir
+            // (or has no absolute workspace file:// links at all), preventing main <-> worktree plan bleed
+            const hasAnyAbsPath = /\/Users\/[^\s)"'`]+|\/home\/[^\s)"'`]+/.test(rawArtifact);
+            if (!hasAnyAbsPath || rawArtifact.includes(rootDir) || rawArtifact.includes(realRootForArtifact)) {
+              const planDir = path.join(rootDir, 'docs', 'planning');
+              fsSync.mkdirSync(planDir, { recursive: true });
+              fsSync.copyFileSync(fStr, path.join(planDir, base));
+              if (base === 'implementation_plan.md') {
+                justSyncedBrainPlan = true;
+                const backlogScriptPath = path.join(rootDir, 'scripts', 'backlog.mjs');
+                if (fsSync.existsSync(backlogScriptPath)) {
+                  execSync(`"${process.execPath}" scripts/backlog.mjs render`, { cwd: rootDir, stdio: 'ignore' });
+                }
+              }
             }
-          }
+          } catch {}
+        }
+        let realRootDir = path.resolve(rootDir);
+        try { realRootDir = fsSync.realpathSync(realRootDir); } catch {}
+        const absFile = path.isAbsolute(fStr) ? path.resolve(fStr) : path.resolve(realRootDir, fStr);
+        let realFile = absFile;
+        try {
+          realFile = fsSync.existsSync(absFile)
+            ? fsSync.realpathSync(absFile)
+            : path.join(fsSync.realpathSync(path.dirname(absFile)), path.basename(absFile));
         } catch {}
-      }
-      if (fStr.startsWith(rootDir + '/')) {
-        const rel = fStr.slice(rootDir.length + 1);
-        if (!rel.startsWith('memory-bank/') && !rel.startsWith('docs/backlog.html')) {
-          touchedFiles.add(rel);
+        let rel = null;
+        if (realFile.startsWith(realRootDir + path.sep) || realFile.startsWith(realRootDir + '/')) {
+          rel = realFile.slice(realRootDir.length + 1).replace(/\\/g, '/');
+        } else {
+          const logicalRoot = path.resolve(rootDir);
+          if (absFile.startsWith(logicalRoot + path.sep) || absFile.startsWith(logicalRoot + '/')) {
+            rel = absFile.slice(logicalRoot.length + 1).replace(/\\/g, '/');
+          }
+        }
+        if (rel) {
+          if (!rel.startsWith('memory-bank/') && !rel.startsWith('docs/backlog.html')) {
+            touchedFiles.add(rel);
+          }
+          // Auto-transition active READY plan tickets -> IN PROGRESS ONLY on actual workspace code-write tools
+          // after planning completes (never on read_file, run_command, or while Proceed is merely displayed, BUG-113)
+          const isWorkspaceCodeEdit =
+            isMutatingCodeTool &&
+            !justSyncedBrainPlan &&
+            !rel.startsWith('memory-bank/') &&
+            !rel.startsWith('docs/backlog') &&
+            !rel.startsWith('docs/planning/') &&
+            rel !== 'docs/INDEX.md';
+          if (isWorkspaceCodeEdit) {
+            try {
+              const backlogPath = path.join(rootDir, 'docs', 'backlog.json');
+              const backlogScriptPath = path.join(rootDir, 'scripts', 'backlog.mjs');
+              if (fsSync.existsSync(backlogPath) && fsSync.existsSync(backlogScriptPath)) {
+                const bj = JSON.parse(fsSync.readFileSync(backlogPath, 'utf8'));
+                const activeIds = Array.isArray(bj.activePlanTaskIds) ? bj.activePlanTaskIds : [];
+                const activeTasks = activeIds
+                  .map(id => (bj.tasks || []).find(t => String(t.id).toUpperCase() === String(id).toUpperCase()))
+                  .filter(Boolean);
+                const isStillPlanning = activeTasks.some(t => t.liveActivity === 'planning' || t.planningLocked === true);
+                const hasInProgressActivePlan = activeTasks.some(t => t.status === 'in_progress' || t.status === 'testing');
+                const hasCompletedActivePlan = activeTasks.some(t => t.status === 'done');
+                const readyActiveTasks = activeTasks.filter(t => t.status === 'ready');
+                const hasReadyActivePlan =
+                  !isStillPlanning &&
+                  !hasInProgressActivePlan &&
+                  !hasCompletedActivePlan &&
+                  activeTasks.length === 1 &&
+                  readyActiveTasks.length === 1;
+                if (hasReadyActivePlan) {
+                  execSync(`"${process.execPath}" scripts/backlog.mjs proceed --quiet`, { cwd: rootDir, stdio: 'ignore' });
+                }
+              }
+            } catch {}
+          }
         }
       }
     }
   }
+
+  // Fallback: even if hookPayload stdin is empty or uses a different schema, detect when any brain
+  // implementation_plan.md for this workspace is newer than docs/planning/implementation_plan.md (or newer
+  // than a locked planning ticket's planningStartedAt) and auto-sync + unlock in READY!
+  let newestBrainPlanMs = 0;
   try {
-    const statusOut = execSync('git status --porcelain', { cwd: rootDir, stdio: 'pipe' }).toString().trim();
+    const brainBase = path.join(os.homedir(), '.gemini', 'antigravity', 'brain');
+    const wsPlanPath = path.join(rootDir, 'docs', 'planning', 'implementation_plan.md');
+    const wsPlanExists = fsSync.existsSync(wsPlanPath);
+    const wsPlanMtime = wsPlanExists ? fsSync.statSync(wsPlanPath).mtimeMs : 0;
+    const wsPlanIsReal = wsPlanExists && !fsSync.readFileSync(wsPlanPath, 'utf8').slice(0, 600).includes('<!-- antigravity-planning-sync -->');
+    newestBrainPlanMs = wsPlanMtime;
+    let realRootDir = path.resolve(rootDir);
+    try { realRootDir = fsSync.realpathSync(realRootDir); } catch {}
+    let lockedTasks = [];
+    try {
+      const backlogPath = path.join(rootDir, 'docs', 'backlog.json');
+      if (fsSync.existsSync(backlogPath)) {
+        const bj = JSON.parse(fsSync.readFileSync(backlogPath, 'utf8'));
+        lockedTasks = (Array.isArray(bj.tasks) ? bj.tasks : []).filter(
+          t => t && t.status !== 'done' && (t.planningLocked === true || t.liveActivity === 'planning')
+        );
+      }
+    } catch {}
+    const earliestLockedMs = lockedTasks.reduce((min, t) => {
+      const ms = Date.parse(t.planningStartedAt || '') || 0;
+      return ms > 0 ? Math.min(min, ms) : min;
+    }, Infinity);
+
+    if (fsSync.existsSync(brainBase)) {
+      let newestBrainPlan = null;
+      let newestMtime = wsPlanIsReal ? wsPlanMtime : 0;
+      for (const entry of fsSync.readdirSync(brainBase, { withFileTypes: true })) {
+        if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+        const bp = path.join(brainBase, entry.name, 'implementation_plan.md');
+        if (!fsSync.existsSync(bp)) continue;
+        const st = fsSync.statSync(bp);
+        const unlocksLockedTicket = lockedTasks.length > 0 && st.mtimeMs >= (earliestLockedMs - 1000) && (!wsPlanIsReal || st.mtimeMs >= wsPlanMtime - 500);
+        if (st.mtimeMs > newestMtime + 500 || (unlocksLockedTicket && st.mtimeMs >= newestMtime - 500)) {
+          const content = fsSync.readFileSync(bp, 'utf8');
+          if (content.slice(0, 600).includes('<!-- antigravity-planning-sync -->')) continue;
+          const hasAnyAbsPath = /\/Users\/[^\s)"'`]+|\/home\/[^\s)"'`]+/.test(content);
+          const matchesRoot = content.includes(rootDir) || content.includes(realRootDir);
+          const matchesLockedId = lockedTasks.some(t => {
+            const esc = String(t.id || '').replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&');
+            return esc && new RegExp(`\\b${esc}\\b`, 'i').test(content);
+          });
+          // Match exact rootDir (main vs worktree safe), OR relative-path plan explicitly mentioning an active locked ticket ID
+          if (matchesRoot || (!hasAnyAbsPath && matchesLockedId)) {
+            newestMtime = st.mtimeMs;
+            newestBrainPlan = bp;
+          }
+        }
+      }
+      const needsLockedUnlockFromWsPlan = !newestBrainPlan && wsPlanIsReal && lockedTasks.length > 0 && wsPlanMtime >= (earliestLockedMs - 1000);
+      if (newestBrainPlan || needsLockedUnlockFromWsPlan) {
+        newestBrainPlanMs = newestBrainPlan ? newestMtime : wsPlanMtime;
+        justSyncedBrainPlan = true;
+        if (newestBrainPlan) {
+          fsSync.mkdirSync(path.dirname(wsPlanPath), { recursive: true });
+          fsSync.copyFileSync(newestBrainPlan, wsPlanPath);
+        }
+        const backlogScriptPath = path.join(rootDir, 'scripts', 'backlog.mjs');
+        if (fsSync.existsSync(backlogScriptPath)) {
+          execSync(`"${process.execPath}" scripts/backlog.mjs render`, { cwd: rootDir, stdio: 'ignore' });
+        }
+      }
+    }
+  } catch {}
+  try {
+    const statusOut = execSync('git status --porcelain -uall', { cwd: rootDir, stdio: 'pipe' }).toString().trim();
     if (statusOut) {
+      const dirtyCodeFiles = [];
       for (const line of statusOut.split('\n')) {
         const rel = line.slice(3).trim().replace(/^"|"$/g, '');
         if (rel && !rel.startsWith('memory-bank/') && !rel.startsWith('docs/backlog.html') && !rel.startsWith('??')) {
           touchedFiles.add(rel);
+        }
+        if (
+          rel &&
+          /^(src|scripts|lib|bin|skills|tests|templates|apps|server|bricks|packages)\//.test(rel)
+        ) {
+          dirtyCodeFiles.push(rel);
+        }
+      }
+      // Guarded Proceed Safety Net (BUG-109 / BUG-113): Never fire during the planning sync itself or on pre-existing
+      // dirty files while Proceed is merely displayed! Only auto-proceed if a code file was modified strictly AFTER
+      // implementation_plan.md was finalized (+2s window) and no ticket is currently planningLocked.
+      if (!justSyncedBrainPlan && dirtyCodeFiles.length > 0) {
+        const backlogPath = path.join(rootDir, 'docs', 'backlog.json');
+        const backlogScriptPath = path.join(rootDir, 'scripts', 'backlog.mjs');
+        if (fsSync.existsSync(backlogPath) && fsSync.existsSync(backlogScriptPath)) {
+          const bj = JSON.parse(fsSync.readFileSync(backlogPath, 'utf8'));
+          const activeIds = Array.isArray(bj.activePlanTaskIds) ? bj.activePlanTaskIds : [];
+          const activeTasks = activeIds
+            .map(id => (bj.tasks || []).find(t => String(t.id).toUpperCase() === String(id).toUpperCase()))
+            .filter(Boolean);
+          const isStillPlanning = activeTasks.some(t => t.liveActivity === 'planning' || t.planningLocked === true);
+          const hasInProgressActivePlan = activeTasks.some(t => t.status === 'in_progress' || t.status === 'testing');
+          const hasCompletedActivePlan = activeTasks.some(t => t.status === 'done');
+          const readyActiveTasks = activeTasks.filter(t => t.status === 'ready');
+          if (
+            !isStillPlanning &&
+            !hasInProgressActivePlan &&
+            !hasCompletedActivePlan &&
+            activeTasks.length === 1 &&
+            readyActiveTasks.length === 1
+          ) {
+            const wsPlanPath = path.join(rootDir, 'docs', 'planning', 'implementation_plan.md');
+            const wsPlanMs = fsSync.existsSync(wsPlanPath) ? fsSync.statSync(wsPlanPath).mtimeMs : 0;
+            const maxPlannedMs = readyActiveTasks.reduce((m, t) => {
+              const pMs = Date.parse(t.plannedAt || t.planningStartedAt || '') || 0;
+              return Math.max(m, pMs);
+            }, 0);
+            const planBaselineMs = Math.max(wsPlanMs, newestBrainPlanMs, maxPlannedMs);
+            const hasPostPlanEditedCodeFile = dirtyCodeFiles.some(rel => {
+              try {
+                const absP = path.join(rootDir, rel);
+                return fsSync.existsSync(absP) && fsSync.statSync(absP).mtimeMs > planBaselineMs + 2000;
+              } catch {
+                return false;
+              }
+            });
+            if (hasPostPlanEditedCodeFile) {
+              execSync(`"${process.execPath}" scripts/backlog.mjs proceed --quiet`, { cwd: rootDir, stdio: 'ignore' });
+            }
+          }
         }
       }
     }
@@ -751,6 +988,11 @@ async function runSync() {
     // 1. Always sync Repo Paths, API Keys, MCP Configs & Customizations on the fly
     try {
       syncIntegrationsAndCustomizations(targetDir);
+    } catch {}
+
+    // 1b. Distill active hook tool payload: mirror <brainDir>/implementation_plan.md -> READY & auto-proceed READY -> IN PROGRESS on first workspace edit
+    try {
+      distillRecentWorkspaceActivity(targetDir, hookPayload);
     } catch {}
 
     // 2. Inspect latest git commit
@@ -830,7 +1072,7 @@ async function runSync() {
                 }
               }
               if (shouldRenderBacklog) {
-                execSync('node scripts/backlog.mjs render', { cwd: targetDir, stdio: 'ignore' });
+                execSync(`"${process.execPath}" scripts/backlog.mjs render`, { cwd: targetDir, stdio: 'ignore' });
                 log('  ✓ Auto-rendered backlog.html & Review pane artifacts');
               }
             }
@@ -888,6 +1130,45 @@ async function runSync() {
         execSync('node scripts/sync-living-docs.mjs --quiet', { cwd: targetDir, stdio: 'ignore' });
       } catch {}
     }
+
+    // 4c. Propagate newer Memory Bank scripts, skills, rules & AGENTS.md to linked Git Worktrees (FEAT-137)
+    try {
+      const dotGitStat = fsSync.existsSync(path.join(targetDir, '.git')) ? fsSync.statSync(path.join(targetDir, '.git')) : null;
+      if (dotGitStat && dotGitStat.isDirectory()) {
+        const wtOut = execSync('git worktree list --porcelain', { cwd: targetDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+        const resolvedMain = fsSync.realpathSync(path.resolve(targetDir));
+        const linkedWorktrees = wtOut
+          .split('\n')
+          .filter(l => l.startsWith('worktree '))
+          .map(l => {
+            const rawWt = l.slice('worktree '.length).trim();
+            return fsSync.existsSync(rawWt) ? fsSync.realpathSync(rawWt) : path.resolve(rawWt);
+          })
+          .filter(p => p && p !== resolvedMain && fsSync.existsSync(p));
+        const syncRelFiles = [
+          'AGENTS.md',
+          'scripts/backlog.mjs',
+          'scripts/sync-memory-context.mjs',
+          'scripts/lint-memory.mjs',
+          'scripts/sync-living-docs.mjs',
+          '.agents/hooks.json'
+        ];
+        for (const wtDir of linkedWorktrees) {
+          for (const rel of syncRelFiles) {
+            const src = path.join(resolvedMain, rel);
+            const dst = path.join(wtDir, rel);
+            if (fsSync.existsSync(src)) {
+              const srcStat = fsSync.statSync(src);
+              const dstStat = fsSync.existsSync(dst) ? fsSync.statSync(dst) : null;
+              if (!dstStat || srcStat.mtimeMs > dstStat.mtimeMs + 1000) {
+                fsSync.mkdirSync(path.dirname(dst), { recursive: true });
+                fsSync.copyFileSync(src, dst);
+              }
+            }
+          }
+        }
+      }
+    } catch {}
 
     // 5. Run line budget audit if not in quiet hook mode
     if (!hookEvent) {

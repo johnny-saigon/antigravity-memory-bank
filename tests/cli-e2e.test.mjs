@@ -741,6 +741,92 @@ describe('FEAT-111: Zero-Dependency E2E CLI Lifecycle (init, upgrade, sync, expo
     assert.ok(healed.tasks.some((t) => t.id === 'FEAT-246'), 'Expected FEAT-246 to be auto-healed from implementation_plan.md');
   });
 
+  test('3e. git worktree support: resolves .git pointer file, installs shared post-commit hook, and passes 10/10 checklist', () => {
+    const wtDir = path.join(tmpRoot, 'acme-worktree');
+    execFileSync('git', ['worktree', 'add', '-b', 'wt-test-branch', wtDir], { cwd: tmpRepo, stdio: 'pipe' });
+    assert.equal(fs.statSync(path.join(wtDir, '.git')).isFile(), true, 'Worktree .git must be a pointer file');
+
+    const wtOut = execFileSync(process.execPath, [CLI_PATH, 'upgrade', wtDir, '-y'], {
+      cwd: wtDir,
+      env: testEnv,
+      encoding: 'utf8'
+    });
+    assert.match(wtOut, /10\/10 Passed/, 'Expected 10/10 Mandatory Baseline Ingestion Checklist inside git worktree');
+    assert.match(wtOut, /\.git\/hooks\/post-commit/, 'Expected worktree post-commit hook detection to succeed');
+
+    const hookContent = fs.readFileSync(path.join(tmpRepo, '.git', 'hooks', 'post-commit'), 'utf8');
+    assert.match(hookContent, /git rev-parse --git-dir/, 'post-commit hook must resolve GIT_DIR dynamically for worktrees');
+  });
+
+  test('3f. video studio & script generator: builds 16:9 Broadcast Studio, invideo-assemble.sh, and 6-Act Substack/YouTube script', () => {
+    const prodOut = execFileSync(process.execPath, [path.join(REPO_ROOT, 'scripts', 'produce-demo-video.mjs')], {
+      cwd: REPO_ROOT,
+      env: testEnv,
+      encoding: 'utf8'
+    });
+    assert.match(prodOut, /Generated 16:9 Broadcast Studio/);
+
+    const studioHtml = fs.readFileSync(path.join(REPO_ROOT, 'docs', 'video', 'memory-bank-showcase-studio.html'), 'utf8');
+    assert.match(studioHtml, /To-Do \/ Backlog/);
+    assert.match(studioHtml, /Ready \(Planned\)/);
+    assert.match(studioHtml, /In Progress \/ QA/);
+    assert.match(studioHtml, /4 Non-Negotiable Testing Imperatives/);
+    assert.match(studioHtml, /Digital Twin Dock/);
+    assert.match(studioHtml, /walkthrough\.md/);
+
+    const scriptMd = fs.readFileSync(path.join(REPO_ROOT, 'docs', 'video', 'SUBSTACK_YOUTUBE_VIDEO_SCRIPT.md'), 'utf8');
+    assert.match(scriptMd, /seedance_2_5\.r2v/);
+    assert.match(scriptMd, /Mandatory Dual-Test Invariant/);
+
+    assert.equal(fs.existsSync(path.join(REPO_ROOT, 'docs', 'video', 'invideo-assemble.sh')), true);
+  });
+
+  test('3g. backlog children: retrieves children tickets of non-completed parents only, supports --open-only and <PARENT_ID>, and renders parent/child badges', () => {
+    const backlogScriptPath = path.join(tmpRepo, 'scripts', 'backlog.mjs');
+
+    // Create an incomplete parent (in_progress) and split into 2 child tickets
+    execFileSync(process.execPath, [backlogScriptPath, 'add', '--id', 'FEAT-500', '--title', 'Incomplete Parent Feature', '--priority', 'high'], { cwd: tmpRepo, env: testEnv, encoding: 'utf8' });
+    execFileSync(process.execPath, [backlogScriptPath, 'start', 'FEAT-500'], { cwd: tmpRepo, env: testEnv, encoding: 'utf8' });
+    execFileSync(process.execPath, [backlogScriptPath, 'split', 'FEAT-500', 'Child A Open', 'Child B Done'], { cwd: tmpRepo, env: testEnv, encoding: 'utf8' });
+
+    // Create a completed parent (done) and split into a child ticket, then mark parent done
+    execFileSync(process.execPath, [backlogScriptPath, 'add', '--id', 'FEAT-600', '--title', 'Completed Parent Feature', '--priority', 'medium'], { cwd: tmpRepo, env: testEnv, encoding: 'utf8' });
+    execFileSync(process.execPath, [backlogScriptPath, 'split', 'FEAT-600', 'Orphan Child Of Done Parent'], { cwd: tmpRepo, env: testEnv, encoding: 'utf8' });
+    execFileSync(process.execPath, [backlogScriptPath, 'done', 'FEAT-600', '--force'], { cwd: tmpRepo, env: testEnv, encoding: 'utf8' });
+
+    // Mark second child of FEAT-500 as done to verify --open-only filtering
+    const beforeJson = JSON.parse(
+      execFileSync(process.execPath, [backlogScriptPath, 'children', 'FEAT-500', '--json', '--all-branches'], { cwd: tmpRepo, env: testEnv, encoding: 'utf8' })
+    );
+    assert.equal(beforeJson.parentCount, 1);
+    assert.equal(beforeJson.count, 2);
+    const childB = beforeJson.children.find(c => c.title.includes('Child B Done'));
+    assert.ok(childB, 'Expected Child B Done under FEAT-500');
+    execFileSync(process.execPath, [backlogScriptPath, 'done', childB.id, '--force'], { cwd: tmpRepo, env: testEnv, encoding: 'utf8' });
+
+    // 1. All children of non-completed parents (must include FEAT-500's 2 children and EXCLUDE FEAT-600's child)
+    const allIncomplete = JSON.parse(
+      execFileSync(process.execPath, [backlogScriptPath, 'children', '--json', '--all-branches'], { cwd: tmpRepo, env: testEnv, encoding: 'utf8' })
+    );
+    assert.equal(allIncomplete.parents.some(p => p.parent.id === 'FEAT-500'), true, 'Expected incomplete parent FEAT-500');
+    assert.equal(allIncomplete.parents.some(p => p.parent.id === 'FEAT-600'), false, 'Completed parent FEAT-600 must be excluded');
+    assert.equal(allIncomplete.children.some(c => c.title.includes('Orphan Child Of Done Parent')), false, 'Children of done parents must be excluded');
+    assert.equal(allIncomplete.children.filter(c => c.parentId === 'FEAT-500').length, 2);
+
+    // 2. --open-only returns only non-completed children of non-completed parents
+    const openOnlyRes = JSON.parse(
+      execFileSync(process.execPath, [backlogScriptPath, 'children', 'FEAT-500', '--open-only', '--json', '--all-branches'], { cwd: tmpRepo, env: testEnv, encoding: 'utf8' })
+    );
+    assert.equal(openOnlyRes.count, 1);
+    assert.match(openOnlyRes.children[0].title, /Child A Open/);
+
+    // 3. Rendered backlog.html shows parent child count badge and child-of badge
+    execFileSync(process.execPath, [backlogScriptPath, 'render'], { cwd: tmpRepo, env: testEnv, encoding: 'utf8' });
+    const html = fs.readFileSync(path.join(tmpRepo, 'docs', 'backlog.html'), 'utf8');
+    assert.match(html, /2 Children \(1 Open\)/);
+    assert.match(html, /↳ Child of FEAT-500/);
+  });
+
   test('4. export & uninstall: archives consolidated memory backup and cleanly removes Memory Bank files', () => {
     const exportOut = execFileSync(process.execPath, [CLI_PATH, 'export', tmpRepo], {
       cwd: tmpRepo,
