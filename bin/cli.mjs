@@ -743,6 +743,7 @@ async function installSyncAndHooks(targetDir, detected, hookOpts = {}) {
     { src: 'templates/docs/PLANNING_GUIDE.md', dest: 'docs/PLANNING_GUIDE.md', label: '3-artifact planning mode guide' },
     { src: 'templates/docs/BRICK_ARCHITECTURE_GUIDE.md', dest: 'docs/BRICK_ARCHITECTURE_GUIDE.md', label: '3-tier pluggable UX/UI & brick architecture guide' }
   ];
+  const isSelfWorktree = !detected.isSelfRepo && fsSync.existsSync(path.join(targetDir, 'templates/scripts'));
   for (const gd of guideDocs) {
     const gSrc = path.join(pkgRoot, gd.src);
     const gDest = path.join(targetDir, gd.dest);
@@ -750,6 +751,12 @@ async function installSyncAndHooks(targetDir, detected, hookOpts = {}) {
       await fs.mkdir(path.dirname(gDest), { recursive: true });
       await fs.copyFile(gSrc, gDest);
       console.log(`  ✓ Installed ${gd.dest} (${gd.label})`);
+      if (isSelfWorktree) {
+        const wtTplDest = path.join(targetDir, gd.src);
+        if (fsSync.existsSync(wtTplDest) && path.resolve(gSrc) !== path.resolve(wtTplDest)) {
+          await fs.copyFile(gSrc, wtTplDest);
+        }
+      }
     }
   }
 
@@ -799,6 +806,13 @@ async function installSyncAndHooks(targetDir, detected, hookOpts = {}) {
     const skDest = path.join(targetDir, '.agents/skills', skName, 'SKILL.md');
     await fs.mkdir(path.dirname(skDest), { recursive: true });
     await fs.copyFile(skSrc, skDest);
+    if (isSelfWorktree) {
+      const wtSkillDest = path.join(targetDir, 'skills', skName, 'SKILL.md');
+      if (path.resolve(skSrc) !== path.resolve(wtSkillDest)) {
+        await fs.mkdir(path.dirname(wtSkillDest), { recursive: true });
+        await fs.copyFile(skSrc, wtSkillDest);
+      }
+    }
     if (hasGlobalConfig) {
       try {
         const globalDest = path.join(globalSkillsRoot, skName, 'SKILL.md');
@@ -1650,6 +1664,12 @@ async function harvestTrickleUpFixes(projectDir, opts = {}) {
       dsStat = fsSync.statSync(dsPath);
       upStat = fsSync.statSync(primaryUpPath);
     } catch {
+      continue;
+    }
+
+    // Guard against stripped or truncated downstream stubs clobbering canonical upstream engine scripts
+    if (dsBuf.length < Math.floor(upBuf.length * 0.8)) {
+      console.log(`  🛡️  TRICKLE-UP GUARD: Skipped ${mapping.downstream} from ${projectName} (${dsBuf.length}B < 80% of upstream ${upBuf.length}B)`);
       continue;
     }
 
