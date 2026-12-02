@@ -1962,7 +1962,7 @@ function computeTicketCreditAdviceServer(task) {
   if (compCount >= 3 || prio === 'high' || isHighRisk || type === 'refactor') {
     return {
       pillClass: 'bg-purple-500/15 text-purple-300 border-purple-500/35 hover:border-purple-400',
-      shortBadge: '📐 Needs Plan First · Argon/Opus → Moves to READY'
+      shortBadge: '📐 Needs Plan First · Carbon/Opus → Moves to READY'
     };
   }
   if (isMicro || prio === 'low') {
@@ -2048,8 +2048,8 @@ function autoAnnotateTicket(task, rootDir = REPO_ROOT) {
   task.annotations = {
     annotatedAt: new Date().toISOString(),
     complexityTier: isComplex ? 'tier3_two_stage_plan' : isMicro ? 'tier1_micro' : 'tier2_standard',
-    recommendedPlanModel: isComplex ? 'Gemini 4 Argon (High) / Gemini 4 Carbon (High)' : 'Gemini 4 Neon (Medium)',
-    recommendedCodeModel: isMicro ? 'Gemini 3.8 Flash (Medium) / GPT-OSS 120B (Medium)' : 'Gemini 4 Neon (Medium) / Claude Sonnet 5.5 (Medium)',
+    recommendedPlanModel: isComplex ? 'Gemini 4 Carbon (High) / Claude Opus 5.5 (High)' : 'Gemini 4 Neon (Medium)',
+    recommendedCodeModel: isMicro ? 'Gemini 4 Hydrogen (Low/Medium)' : 'Gemini 4 Neon (Medium) / Claude Sonnet 5.5 (Medium)',
     estimatedSavings: isComplex ? '55%–80% via Two-Stage Split Routing (Plan -> READY -> Code)' : '45%–65% via Workhorse Execution'
   };
 
@@ -2306,7 +2306,7 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
     </div>
     
     <div class="flex items-center gap-2 flex-wrap">
-      <button onclick="openCreditAdvisor('')" class="bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-300 border border-emerald-500/40 text-xs font-semibold px-3 py-1.5 rounded-lg shadow transition flex items-center gap-1.5 cursor-pointer" title="Open Verbose Save Credits &amp; AGY Model ROI Advisor (Google Gemini, External Claude/GPT-OSS, Google Orchestrators)">
+      <button onclick="openCreditAdvisor('')" class="bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-300 border border-emerald-500/40 text-xs font-semibold px-3 py-1.5 rounded-lg shadow transition flex items-center gap-1.5 cursor-pointer" title="Open Verbose Save Credits &amp; AGY Model ROI Advisor (Google Gemini 4, External Claude 5.5, Google Orchestrators)">
         <span>💰</span> Save Credits &amp; Models
       </button>
       <button onclick="planTask('')" class="bg-purple-600/25 hover:bg-purple-600/40 text-purple-200 border border-purple-500/40 text-xs font-semibold px-3 py-1.5 rounded-lg shadow transition flex items-center gap-1.5 cursor-pointer" title="Sync 3 Planning Mode Artifacts (task.md, implementation_plan.md, walkthrough.md)">
@@ -4017,14 +4017,14 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
           return {
             tier: 'low',
             pillClass: 'bg-emerald-500/20 text-emerald-200 border-emerald-400/50 hover:border-emerald-300',
-            shortBadge: '🎯 READY · Run Direct on Flash (Low/Med) · Skip Argon!',
+            shortBadge: '🎯 READY · Run Direct on Hydrogen (Low/Med) · Skip Frontier!',
             planVerdict: '🎯 TICKET IS READY (PLANNED) → Execute Directly on Low-Cost Model!',
-            savings: '55%–80% fewer credits by keeping Stage B on Flash/Neon',
+            savings: '55%–80% fewer credits by keeping Stage B on Hydrogen/Neon',
             stageA: '✅ Stage A Planning COMPLETE (Ticket is already in the READY column).',
-            stageBGoogle: 'Gemini 3.8 Flash (Low or Medium) — or Gemini 4 Hydrogen (Low)',
-            stageBExternal: 'GPT-OSS 120B (Medium) — or Claude Sonnet 5.5 (Low)',
-            orchestratorNote: '🚫 NEVER use Google Orchestrators or Argon/Opus to execute a single READY ticket!',
-            whyPlan: 'This ticket has already reached the READY (Planned) column. Switch your AGY model picker down to Flash/Hydrogen and execute directly with /backlog-start.',
+            stageBGoogle: 'Gemini 4 Hydrogen (Low or Medium)',
+            stageBExternal: 'Claude Sonnet 5.5 (Low)',
+            orchestratorNote: '🚫 NEVER use Google Orchestrators or Carbon High/Opus to execute a single READY ticket!',
+            whyPlan: 'This ticket has already reached the READY (Planned) column. Switch your AGY model picker down to Hydrogen/Neon and execute directly with /backlog-start.',
             effortPrefix: '/effort low'
           };
         }
@@ -4033,9 +4033,9 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
           pillClass: 'bg-emerald-500/20 text-emerald-200 border-emerald-400/50 hover:border-emerald-300',
           shortBadge: '🎯 READY · Switch DOWN → Neon (Med) / Sonnet 5.5 (Save 65%)',
           planVerdict: '🎯 TICKET IS READY (PLANNED) → Switch Model DOWN & Execute Stage B!',
-          savings: '55%–80% fewer credits vs. leaving Argon/Opus active during implementation',
+          savings: '55%–80% fewer credits vs. leaving Carbon High/Opus active during implementation',
           stageA: '✅ Stage A Planning COMPLETE (Blueprint locked — ticket is in the READY column).',
-          stageBGoogle: 'SWITCH DOWN NOW → Gemini 4 Neon (Medium/High) or Gemini 4 Carbon (Medium)',
+          stageBGoogle: 'SWITCH DOWN NOW → Gemini 4 Neon (Medium/High) or Gemini 4 Hydrogen (High)',
           stageBExternal: 'SWITCH DOWN NOW → Claude Sonnet 5.5 (Medium)',
           orchestratorNote: '⚠️ Only use Orchestrator (Neon/Carbon) if executing 3+ independent READY sub-tickets in parallel.',
           whyPlan: 'Because planning credits were already invested to move this ticket into READY, switching your AGY model picker down to Gemini 4 Neon or Claude Sonnet 5.5 captures the full Two-Stage Split Routing credit savings!',
@@ -4049,10 +4049,10 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
           shortBadge: '🎛️ Orchestrator (Carbon/Neon) · Plan & Split First',
           planVerdict: 'MANDATORY Separate /backlog-plan + Atomic Split + Orchestrator',
           savings: '50%–70% better Q/C ROI vs. serial frontier loops',
-          stageA: 'Orchestrator (Argon/Carbon) or Gemini 4 Argon (High) — 1–2 turns to lock plan & split sub-tickets',
-          stageBGoogle: 'Orchestrator (Neon/Carbon) coordinating Gemini 4 Neon (Med) & Gemini 3.8 Flash (High) workers',
-          stageBExternal: 'Claude Sonnet 5.5 (Med) or GPT-OSS 120B (Med) for isolated external-pool workers',
-          orchestratorNote: '✅ Ideal Orchestrator fit! Switch back to Gemini 4 Neon or 3.8 Flash immediately after the swarm finishes.',
+          stageA: 'Orchestrator (Carbon) or Gemini 4 Carbon (High) — 1–2 turns to lock plan & split sub-tickets',
+          stageBGoogle: 'Orchestrator (Neon/Carbon) coordinating Gemini 4 Neon (Med) & Gemini 4 Hydrogen (High) workers',
+          stageBExternal: 'Claude Sonnet 5.5 (Med) for isolated external-pool workers',
+          orchestratorNote: '✅ Ideal Orchestrator fit! Switch back to Gemini 4 Neon or Hydrogen immediately after the swarm finishes.',
           whyPlan: 'Parallel multi-module or cross-repo work fails without explicit ticket boundaries. Registering & splitting tickets first lets Orchestrator fan out cheap workers in parallel.',
           effortPrefix: '/effort high'
         };
@@ -4061,11 +4061,11 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
         return {
           tier: 'high',
           pillClass: 'bg-purple-500/15 text-purple-300 border-purple-500/35 hover:border-purple-400',
-          shortBadge: '🧠 Plan: Argon/Opus → Exec: Neon/Sonnet (Saves ~65%)',
+          shortBadge: '🧠 Plan: Carbon/Opus → Exec: Neon/Sonnet (Saves ~65%)',
           planVerdict: 'SEPARATE Planning Credits (/backlog-plan First) → Switch Model Down for /backlog-start',
           savings: '55%–80% fewer credits vs. jumping straight into coding on a frontier model',
-          stageA: 'Google: Gemini 4 Argon (High) or Carbon (High) · External: Claude Opus 5.5 (Med/High) [1–2 turns only]',
-          stageBGoogle: 'Switch DOWN after approval → Gemini 4 Neon (Med/High) or Carbon (Med)',
+          stageA: 'Google: Gemini 4 Carbon (High) · External: Claude Opus 5.5 (Med/High) [1–2 turns only]',
+          stageBGoogle: 'Switch DOWN after approval → Gemini 4 Neon (Med/High) or Hydrogen (High)',
           stageBExternal: 'Switch DOWN after approval → Claude Sonnet 5.5 (Medium)',
           orchestratorNote: '⚠️ Only use Orchestrator (Neon) if /backlog-plan splits into 3+ independent parallel sub-tickets.',
           whyPlan: 'Multi-file, high-priority, or architecture tickets cause expensive mid-flight U-turns if coded ad-hoc. Locking a 1-turn blueprint first and switching down to a workhorse model maximizes Quality/Credits.',
@@ -4076,12 +4076,12 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
         return {
           tier: 'low',
           pillClass: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35 hover:border-emerald-400',
-          shortBadge: '⚡ Gemini 3.8 Flash (Low) · Direct Start (Skip /plan)',
+          shortBadge: '⚡ Gemini 4 Hydrogen (Low) · Direct Start (Skip /plan)',
           planVerdict: 'SKIP Separate /plan → Direct /backlog-start (Saves ~50% Credits)',
           savings: '50%–75% fewer credits vs. leaving a frontier model active',
           stageA: 'Skip separate /backlog-plan — a dedicated planning turn costs as much as this entire 2-turn fix!',
-          stageBGoogle: 'Gemini 3.8 Flash (Low or Medium) — or Gemini 4 Hydrogen (Low)',
-          stageBExternal: 'GPT-OSS 120B (Medium) — or Claude Sonnet 5.5 (Low)',
+          stageBGoogle: 'Gemini 4 Hydrogen (Low or Medium)',
+          stageBExternal: 'Claude Sonnet 5.5 (Low)',
           orchestratorNote: '🚫 NEVER use Google Orchestrators for 1-file edits (wastes 4x–6x credits in fan-out overhead).',
           whyPlan: 'Low-risk boilerplate/UI tweaks have minimal architectural ambiguity. Having this 0-token ticket already gives the model exact scope without burning a separate planning turn.',
           effortPrefix: '/effort low'
@@ -4092,7 +4092,7 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
         pillClass: 'bg-sky-500/15 text-sky-300 border-sky-500/35 hover:border-sky-400',
         shortBadge: '⚙️ Gemini 4 Neon (Med) / Sonnet 5.5 · Direct Start',
         planVerdict: 'Ticket-First Direct /backlog-start (Optional /plan only if unclear)',
-        savings: '40%–60% fewer credits vs. ad-hoc chat discovery on Argon/Opus',
+        savings: '40%–60% fewer credits vs. ad-hoc chat discovery on Carbon High/Opus',
         stageA: 'Optional — skip /plan when spec & components are clear; run /backlog-plan only if edge cases need design review',
         stageBGoogle: 'Gemini 4 Neon (Medium or High) — or Gemini 4 Hydrogen (High)',
         stageBExternal: 'Claude Sonnet 5.5 (Medium)',
@@ -4172,36 +4172,32 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
         <div class="bg-purple-950/35 border border-purple-500/35 rounded-xl p-3 space-y-1.5">
           <div class="text-xs font-bold text-purple-200">📐 4-Column Kanban Credit-Saving Workflow (To-Do → Ready → In Progress → Done)</div>
           <div class="grid grid-cols-1 sm:grid-cols-4 gap-2 text-[11px]">
-            <div class="bg-slate-950/70 border border-amber-500/30 rounded-lg p-2"><strong class="text-amber-300">1. To-Do (Unplanned)</strong><br>Capture offline (0 credits). Complex tickets need Stage A <code>/backlog-plan</code> on Argon/Opus.</div>
-            <div class="bg-slate-950/70 border border-purple-500/40 rounded-lg p-2"><strong class="text-purple-300">2. Ready (Planned)</strong><br>Blueprint locked! <strong>Switch model DOWN</strong> to Neon/Sonnet/Flash before starting (saves 55%–80%).</div>
+            <div class="bg-slate-950/70 border border-amber-500/30 rounded-lg p-2"><strong class="text-amber-300">1. To-Do (Unplanned)</strong><br>Capture offline (0 credits). Complex tickets need Stage A <code>/backlog-plan</code> on Carbon (High)/Opus.</div>
+            <div class="bg-slate-950/70 border border-purple-500/40 rounded-lg p-2"><strong class="text-purple-300">2. Ready (Planned)</strong><br>Blueprint locked! <strong>Switch model DOWN</strong> to Neon/Hydrogen/Sonnet before starting (saves 55%–80%).</div>
             <div class="bg-slate-950/70 border border-blue-500/30 rounded-lg p-2"><strong class="text-blue-300">3. In Progress</strong><br>Execute atomic ticket via <code>/backlog-start</code> on workhorse model (≤ 6–8 turns).</div>
             <div class="bg-slate-950/70 border border-emerald-500/30 rounded-lg p-2"><strong class="text-emerald-300">4. Done</strong><br>Verified &amp; closed. Run <code>/start</code> to reset active context delta to 0.0 KB!</div>
           </div>
         </div>
 
         <div class="bg-slate-900/75 border border-slate-700/80 rounded-xl p-3.5 space-y-2">
-          <h3 class="text-xs font-bold text-white uppercase tracking-wider">⚖️ Complete Deployed AGY Model Matrix &amp; Dual Quota-Pool Balancing</h3>
-          <p class="text-slate-400">Google Gemini &amp; Google Orchestrators share <strong>Quota Pool 1</strong>, while Claude 5.5 &amp; GPT-OSS 120B share <strong>Quota Pool 2</strong> (independent 4h reset clocks). Switch across pools before hitting a limit!</p>
+          <h3 class="text-xs font-bold text-white uppercase tracking-wider">⚖️ Live Deployed AGY Model Matrix (19 Variants) &amp; Dual Quota-Pool Balancing</h3>
+          <p class="text-slate-400">Google Gemini 4 &amp; Google Orchestrators share <strong>Quota Pool 1</strong>, while Claude 5.5 models share <strong>Quota Pool 2</strong> (independent 4h reset clocks). Switch across pools before hitting a limit!</p>
           <div class="grid grid-cols-1 md:grid-cols-3 gap-2.5 pt-1">
             <div class="bg-slate-950/80 border border-sky-500/30 rounded-lg p-2.5 space-y-1.5">
-              <div class="font-bold text-sky-300">🔵 1. Google Gemini Models (Pool 1)</div>
-              <div><strong>Gemini 3.8 Flash (Low/Med/High)</strong> <span class="text-emerald-400">[1.0x]</span> — Micro-edits, CSS/copy, docs, test runs &amp; browser subagents.</div>
-              <div><strong>Gemini 4 Hydrogen (Low→XHigh)</strong> <span class="text-emerald-300">[1.3–2.0x]</span> — Agile Gemini 4 coding; <em>XHigh</em> for single-module deep math.</div>
+              <div class="font-bold text-sky-300">🔵 1. Google Gemini 4 Models (Pool 1)</div>
+              <div><strong>Gemini 4 Hydrogen (Low→XHigh)</strong> <span class="text-emerald-400">[1.0–1.8x]</span> — Lowest-burn baseline for micro-edits, CSS/copy, docs, test runs &amp; <em>XHigh</em> single-module math.</div>
               <div><strong>Gemini 4 Neon (Low→XHigh)</strong> <span class="text-sky-300">[2.0–3.0x]</span> — <strong>Best daily Q/C ROI</strong> for 80% of tickets &amp; approved plans.</div>
-              <div><strong>Gemini 4 Carbon (Low/Med/High)</strong> <span class="text-amber-300">[3.5–4.5x]</span> — Deep multi-file systems, DB/OAuth adapters &amp; complex state.</div>
-              <div><strong>Gemini 4 Argon (Low/Med/High)</strong> <span class="text-rose-300">[5.0–7.0x]</span> — Frontier architect; reserve for 1–2 turn <code>/backlog-plan</code>, then switch down!</div>
+              <div><strong>Gemini 4 Carbon (Low/Med/High)</strong> <span class="text-amber-300">[3.5–4.5x]</span> — Top Google frontier architect; reserve <code>(High)</code> for 1–2 turn <code>/backlog-plan</code> &amp; deep systems, then switch down!</div>
             </div>
             <div class="bg-slate-950/80 border border-amber-500/30 rounded-lg p-2.5 space-y-1.5">
               <div class="font-bold text-amber-300">🟠 2. External Partner Models (Pool 2)</div>
-              <div><strong>GPT-OSS 120B (Medium)</strong> <span class="text-emerald-300">[1.5x]</span> — Cost-effective open-weight offload for boilerplate, scaffolding &amp; second-opinion reviews.</div>
               <div><strong>Claude Sonnet 5.5 (Low/Med/High)</strong> <span class="text-sky-300">[2.5–4.0x]</span> — Surgical React/TS/UI code &amp; refactoring (External twin of Gemini 4 Neon/Carbon).</div>
               <div><strong>Claude Opus 5.5 (Low/Med/High)</strong> <span class="text-rose-300">[6.0–9.0x]</span> — Heavyweight frontier; use strictly for 1-turn <code>/backlog-plan</code> or stubborn P0 root-cause audits.</div>
             </div>
             <div class="bg-slate-950/80 border border-fuchsia-500/30 rounded-lg p-2.5 space-y-1.5">
               <div class="font-bold text-fuchsia-300">🟣 3. Google Orchestrators (Pool 1 · Swarms)</div>
               <div><strong>Orchestrator (Neon)</strong> <span class="text-amber-300">[3.0–4.5x]</span> — Coordinates 2–3 parallel swarm workers on atomic sub-tickets.</div>
-              <div><strong>Orchestrator (Carbon)</strong> <span class="text-amber-400">[4.5–6.5x]</span> — Multi-module feature pipelines &amp; cross-layer parallel refactors.</div>
-              <div><strong>Orchestrator (Argon)</strong> <span class="text-rose-400">[6.5–10x]</span> — Large multi-repo migrations. <strong>NEVER</strong> leave active for single-file tickets!</div>
+              <div><strong>Orchestrator (Carbon)</strong> <span class="text-amber-400">[4.5–6.5x]</span> — Top coordinator for multi-module pipelines &amp; parallel swarms. <strong>NEVER</strong> leave active for single-file tickets!</div>
             </div>
           </div>
         </div>
@@ -4316,22 +4312,13 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
       if (mode === 'plan') {
         const basePlanOptions = [
           {
-            name: 'Gemini 4 Argon (High)',
-            modelId: 'gemini-4-argon-high',
-            effort: 'high',
-            pool: '🔵 Google Quota Pool 1',
-            burn: '5.0x–7.0x',
-            recommended: !isBatch && isHigh,
-            why: 'Frontier architectural synthesis — ideal for multi-file features, cross-layer schemas, and P0 root-cause planning (1–2 turns, then switch down for CODE).'
-          },
-          {
             name: 'Gemini 4 Carbon (High)',
             modelId: 'gemini-4-carbon-high',
             effort: 'high',
             pool: '🔵 Google Quota Pool 1',
             burn: '3.5x–4.5x',
-            recommended: !isBatch && !isHigh && !isMicro,
-            why: 'Best Quality-to-Credit balance for planning 2–3 file backend, OAuth, database, or state-machine tickets (~35% cheaper than Argon).'
+            recommended: !isBatch && !isMicro,
+            why: 'Top Google frontier architect — ideal for multi-file features, cross-layer schemas, OAuth/DB design, and P0 root-cause planning (1–2 turns, then switch down for CODE).'
           },
           {
             name: 'Claude Opus 5.5 (High)',
@@ -4343,13 +4330,22 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
             why: 'External frontier architect — pick when preserving Google quota or for adversarial security & P0 design reviews.'
           },
           {
+            name: 'Gemini 4 Neon (High)',
+            modelId: 'gemini-4-neon-high',
+            effort: 'high',
+            pool: '🔵 Google Quota Pool 1',
+            burn: '2.0x–3.0x',
+            recommended: false,
+            why: 'Balanced Q/C planning for 2–3 file feature tickets without heavyweight frontier overhead.'
+          },
+          {
             name: 'Gemini 4 Neon (Medium)',
             modelId: 'gemini-4-neon-medium',
             effort: 'medium',
             pool: '🔵 Google Quota Pool 1',
-            burn: '2.0x–3.0x',
+            burn: '2.0x–2.5x',
             recommended: !isBatch && isMicro,
-            why: 'Fast, low-burn planning for 1–2 file UI/feature tickets where heavyweight Argon/Opus reasoning is unnecessary.'
+            why: 'Fast, low-burn planning for 1–2 file UI/feature tickets where heavyweight Carbon/Opus reasoning is unnecessary.'
           }
         ];
 
@@ -4360,21 +4356,21 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
             effort: 'high',
             isOrchestrator: true,
             pool: '🎛️ Google Orchestrator Pool · Simultaneous Parallel Swarm',
-            burn: '5.5x–8.0x (Parallel Batch)',
+            burn: '4.5x–6.5x (Parallel Batch)',
             recommended: isBatch,
             why: isBatch
               ? ('Explore & plan all ' + tasks.length + ' selected tickets simultaneously in parallel sub-agents into READY.')
               : 'Spawn parallel research sub-agents when this ticket spans multiple repos or decoupled layers.'
           },
           {
-            name: 'Google Orchestrator (Argon · High)',
-            modelId: 'orchestrator-argon-high',
+            name: 'Google Orchestrator (Neon · High)',
+            modelId: 'orchestrator-neon-high',
             effort: 'high',
             isOrchestrator: true,
-            pool: '🎛️ Google Orchestrator Pool · Frontier Parallel Swarm',
-            burn: '8.0x–12.0x (Parallel Batch)',
+            pool: '🎛️ Google Orchestrator Pool · Fast Parallel Swarm',
+            burn: '3.0x–4.5x (Fast Parallel Batch)',
             recommended: false,
-            why: 'Maximum-depth simultaneous planning across multiple complex tickets or cross-service refactors.'
+            why: 'Fast simultaneous planning across multiple independent tickets at lower credit burn.'
           }
         ];
 
@@ -4388,7 +4384,7 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
           effort: 'high',
           isOrchestrator: true,
           pool: '🎛️ Google Orchestrator Pool · Simultaneous Multi-Agent Swarm',
-          burn: '6.0x–9.0x (Simultaneous N-Ticket Execution)',
+          burn: '4.5x–6.5x (Simultaneous N-Ticket Execution)',
           recommended: isBatch && isHigh,
           why: isBatch
             ? ('Execute all ' + tasks.length + ' selected tickets simultaneously with High Effort coordination and shared test verification.')
@@ -4400,19 +4396,9 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
           effort: 'high',
           isOrchestrator: true,
           pool: '🎛️ Google Orchestrator Pool · Fast Parallel Swarm',
-          burn: '4.0x–6.0x (Fast Simultaneous Swarm)',
+          burn: '3.0x–4.5x (Fast Simultaneous Swarm)',
           recommended: isBatch && !isHigh,
           why: 'High-throughput simultaneous execution across multiple independent tickets at lower credit burn (~35% cheaper than Orchestrator Carbon).'
-        },
-        {
-          name: 'Google Orchestrator (Argon · High)',
-          modelId: 'orchestrator-argon-high',
-          effort: 'high',
-          isOrchestrator: true,
-          pool: '🎛️ Google Orchestrator Pool · Frontier Parallel Swarm',
-          burn: '9.0x–14.0x (Frontier Simultaneous Swarm)',
-          recommended: false,
-          why: 'Frontier parallel Orchestrator swarm for deep cross-system migrations and P0 architecture.'
         }
       ];
 
@@ -4422,10 +4408,10 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
           modelId: isHigh ? 'gemini-4-carbon-high' : ('gemini-4-neon-' + codeEffort),
           effort: codeEffort,
           pool: '🔵 Google Quota Pool 1',
-          burn: isHigh ? '3.5x–4.5x (/effort high)' : '2.0x–3.0x (Saves ~65% vs Argon)',
+          burn: isHigh ? '3.5x–4.5x (/effort high)' : '2.0x–3.0x (Best Daily ROI)',
           recommended: !isBatch && isHigh,
           why: isHigh
-            ? 'High-Effort execution workhorse recommended for this ticket — thorough root-cause rigor without Argon frontier surcharge.'
+            ? 'High-Effort execution workhorse recommended for this ticket — thorough root-cause rigor on Google Quota Pool 1.'
             : 'Premier Stage B daily workhorse for coding tickets cleanly according to implementation_plan.md.'
         },
         {
@@ -4433,7 +4419,7 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
           modelId: 'gemini-4-neon-' + (isHigh ? 'high' : codeEffort),
           effort: isHigh ? 'high' : codeEffort,
           pool: '🔵 Google Quota Pool 1',
-          burn: '2.0x–3.0x (Saves ~65% vs Argon)',
+          burn: '2.0x–3.0x (Saves ~55% vs Frontier)',
           recommended: !isBatch && !isHigh && !isMicro,
           why: 'Fast, high-Q/C Google implementation workhorse — keeps throughput crisp on UI, CLI, and full-stack modules.'
         },
@@ -4447,11 +4433,11 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
           why: 'Surgical TypeScript/React/UI component coding and multi-file refactoring on the independent External quota pool.'
         },
         {
-          name: 'Gemini 3.8 Flash (' + (isMicro ? 'Low' : 'Medium') + ')',
-          modelId: 'gemini-3.8-flash-' + (isMicro ? 'low' : 'medium'),
+          name: 'Gemini 4 Hydrogen (' + (isMicro ? 'Low' : 'Medium') + ')',
+          modelId: 'gemini-4-hydrogen-' + (isMicro ? 'low' : 'medium'),
           effort: isMicro ? 'low' : 'medium',
           pool: '🔵 Google Quota Pool 1',
-          burn: '1.0x (Lowest Burn · Saves ~80%)',
+          burn: '1.0x–1.5x (Lowest Burn · Saves ~75%)',
           recommended: !isBatch && isMicro,
           why: 'Ultra-fast, lowest credit burn — ideal for 1–2 file UI tweaks, CSS, copy, docs, or straightforward CRUD tickets.'
         }
@@ -4855,7 +4841,7 @@ function generateReviewArtifactHtml(data, rootDir = REPO_ROOT) {
       } else if (bridgeRes && bridgeRes.needsAccessibility) {
         showToast('⚠️ Copied "' + prompt + '" — grant macOS Accessibility to Antigravity for auto-submit or press ⌘V + Enter!');
       } else if (bridgeRes && bridgeRes.ok) {
-        showToast('📐 Locked [' + (id || 'plan') + '] in READY & copied "' + prompt + '"! Plan on Argon/Opus, then switch down to Neon/Sonnet.');
+        showToast('📐 Locked [' + (id || 'plan') + '] in READY & copied "' + prompt + '"! Plan on Carbon (High)/Opus, then switch down to Neon/Sonnet.');
       } else {
         showToast('📐 Copied "' + prompt + '" — press ⌘V in Antigravity chat!');
       }
@@ -8571,9 +8557,9 @@ function main() {
     const prio = String(firstTask?.priority || 'medium').toLowerCase();
     const recEffort = (compCount >= 3 || prio === 'high') ? 'high' : (prio === 'low' ? 'low' : 'medium');
     const recModel = recEffort === 'high'
-      ? 'Plan on Gemini 4 Argon/Carbon (High) or Claude Opus 5.5 -> Execute on Gemini 4 Neon (Med) or Claude Sonnet 5.5 (Med)'
+      ? 'Plan on Gemini 4 Carbon (High) or Claude Opus 5.5 -> Execute on Gemini 4 Neon (Med) or Claude Sonnet 5.5 (Med)'
       : recEffort === 'low'
-        ? 'Gemini 3.8 Flash (Low/Med) · GPT-OSS 120B (Med) [Skip separate /plan]'
+        ? 'Gemini 4 Hydrogen (Low/Med) · Claude Sonnet 5.5 (Low) [Skip separate /plan]'
         : 'Gemini 4 Neon (Medium) or Claude Sonnet 5.5 (Medium)';
     const kickoffCmd = recEffort === 'high'
       ? `/effort high /backlog-plan ${idList}`

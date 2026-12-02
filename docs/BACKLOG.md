@@ -915,6 +915,16 @@ This board tracks active development tickets, feature backlogs, architecture ini
 
 ---
 
+### FEAT-158: Update AGY Credits CheatSheet, model advisor, Kanban selectors, and skills for live 19-variant AGY roster (retire Flash 3.8, Argon, GPT-OSS 120B, Orchestrator Argon)
+- **Status:** Completed (`DONE`)
+- **Priority:** High
+- **Components:** `docs/CREDITS_CHEATSHEET.md`, `templates/docs/CREDITS_CHEATSHEET.md`, `scripts/lint-memory.mjs`, `scripts/backlog.mjs`, `templates/scripts/backlog.mjs`, `AGENTS.md`, `templates/AGENTS.md.tpl`, `skills/`
+- **Acceptance Criteria:**
+  - [x] Implement and verify Update AGY Credits CheatSheet, model advisor, Kanban selectors, and skills for live 19-variant AGY roster (retire Flash 3.8, Argon, GPT-OSS 120B, Orchestrator Argon) across docs/CREDITS_CHEATSHEET.md, templates/docs/CREDITS_CHEATSHEET.md, scripts/lint-memory.mjs, scripts/backlog.mjs, templates/scripts/backlog.mjs, AGENTS.md, templates/AGENTS.md.tpl, skills/
+  - [x] Pass deterministic lint, typecheck, and automated test verification (npm test)
+
+---
+
 ## 2. Active Quality Assurance & Release Validation
 
 ### FEAT-111: Automated Zero-Dependency E2E CLI Test Suite (init, upgrade, sync, export, uninstall)

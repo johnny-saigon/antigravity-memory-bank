@@ -19,8 +19,8 @@ Execute the following phases autonomously:
    - Call **`ask_question`** to present the 4 ranked Stage B AGY Coding Model options (saving `55%–80%` credits vs. frontier planning models):
      - `(Recommended) Gemini 4 Neon (Medium) [2–3x · Google Pool] — Best daily Stage B workhorse for 80% of READY tickets`
      - `Claude Sonnet 5.5 (Medium) [2.5–4x · External Pool] — Surgical TypeScript/React/UI code on separate quota clock`
-     - `Gemini 3.8 Flash (Medium) [1.0x · Google Pool] — Lowest credit burn for 1–2 file UI, CSS, copy, docs, or simple CRUD`
-     - `GPT-OSS 120B (Medium) [1.5x · External Pool] — Cost-effective open-weight external quota offload`
+     - `Gemini 4 Hydrogen (Low/Medium) [1.0–1.5x · Google Pool] — Lowest credit burn for 1–2 file UI, CSS, copy, docs, or simple CRUD`
+     - `Claude Sonnet 5.5 (Low) [2.5x · External Pool] — Cost-effective external quota offload when saving Google quota`
    - Once the user selects a coding model, call `swarm({ action: "model", model: "<selected_model_id>" })` and execute Phase 1!
 
 ---
@@ -56,7 +56,7 @@ Execute the following phases autonomously:
      - If an approved `implementation_plan.md` exists in `<brainDir>/implementation_plan.md` or `docs/planning/implementation_plan.md`, ingest its **Proposed Changes**, **User Review Required** notes, and **Verification Plan** as the authoritative blueprint.
      - If the ticket is a complex feature or multi-file bug and no concrete plan has been locked down yet, update `<brainDir>/implementation_plan.md` and `docs/planning/implementation_plan.md` first (via `npm run backlog plan <TICKET_ID>`) before editing production files—reviewing a text plan costs a fraction of a credit compared to reverting broken file edits.
    - **Match Reasoning Effort (`/effort`)**:
-     - Match the ticket complexity to the best Quality-to-Used-Credits AGY model (`npm run backlog advise <ID>`): `/effort low` on **Gemini 3.8 Flash (Low/Med)** / **GPT-OSS 120B (Med)** for 1-file UI/copy tweaks (skip separate `/plan`); `/effort medium` on **Gemini 4 Neon (Med/High)** / **Claude Sonnet 5.5 (Med)** for standard 1–2 file tickets; `/effort high` Two-Stage Split Routing (separate `/backlog-plan` on **Gemini 4 Argon/Carbon** or **Claude Opus 5.5** -> switch down to **Neon/Sonnet** for `/backlog-start`, saving 55%–80% credits) for `>= 3` file or P0 tickets; and **Orchestrator (Neon/Carbon)** strictly for parallel multi-module swarms.
+     - Match the ticket complexity to the best Quality-to-Used-Credits AGY model (`npm run backlog advise <ID>`): `/effort low` on **Gemini 4 Hydrogen (Low/Med)** / **Claude Sonnet 5.5 (Low)** for 1-file UI/copy tweaks (skip separate `/plan`); `/effort medium` on **Gemini 4 Neon (Med/High)** / **Claude Sonnet 5.5 (Med)** for standard 1–2 file tickets; `/effort high` Two-Stage Split Routing (separate `/backlog-plan` on **Gemini 4 Carbon (High)** or **Claude Opus 5.5** -> switch down to **Neon/Sonnet** for `/backlog-start`, saving 55%–80% credits) for `>= 3` file or P0 tickets; and **Orchestrator (Neon/Carbon)** strictly for parallel multi-module swarms.
    - This automatically refreshes the Antigravity Review pane Kanban board (`backlog.html`) and marks `<TICKET_ID>` as `[/]` in `task.md`.
 4. **Output Activation Banner**:
    - Output a brief acknowledgment:

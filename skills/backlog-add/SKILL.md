@@ -25,4 +25,4 @@ Triggered when the user invokes `/backlog-add <title or idea description>` (or a
      - 📋 **Captured & Annotated in `TO DO`**: `[<TICKET_ID>] <Title>` (`status: "todo"`, `🏷️ Annotated`)
      - **Inferred Target Components & Acceptance Criteria**: List the auto-annotated files and criteria persisted in [docs/backlog.json](docs/backlog.json).
      - **Credit-Optimal Next Step (When Ready to Plan)**:
-       - Click **`📐 Plan`** on `[<TICKET_ID>]` in `backlog.html` (or drag it from **`TO DO` → `READY`**, or type `/backlog-plan <TICKET_ID>`) to pick the best AGY Planning Model (`Gemini 4 Argon/Carbon` or `Claude Opus 5.5` for `3+` file architecture, or `Gemini 4 Neon` for `1–2` file tasks) and promote it to **`READY`**.
+       - Click **`📐 Plan`** on `[<TICKET_ID>]` in `backlog.html` (or drag it from **`TO DO` → `READY`**, or type `/backlog-plan <TICKET_ID>`) to pick the best AGY Planning Model (`Gemini 4 Carbon (High)` or `Claude Opus 5.5` for `3+` file architecture, or `Gemini 4 Neon` for `1–2` file tasks) and promote it to **`READY`**.

@@ -1,6 +1,6 @@
 {
   "version": "1.0.0",
-  "lastUpdated": "2026-11-30T00:35:35.326Z",
+  "lastUpdated": "2026-12-02T03:46:10.999Z",
   "project": "antigravity-memory-bank",
   "tasks": [
     {
@@ -3842,6 +3842,70 @@
       "plannedAt": "2026-11-29T16:28:00.596Z",
       "startedAt": "2026-11-29T16:29:00.338Z",
       "completedAt": "2026-11-29T16:31:36.289Z"
+    },
+    {
+      "id": "FEAT-158",
+      "type": "ux",
+      "title": "Update AGY Credits CheatSheet, model advisor, Kanban selectors, and skills for live 19-variant AGY roster (retire Flash 3.8, Argon, GPT-OSS 120B, Orchestrator Argon)",
+      "status": "done",
+      "priority": "high",
+      "components": [
+        "docs/CREDITS_CHEATSHEET.md",
+        "templates/docs/CREDITS_CHEATSHEET.md",
+        "scripts/lint-memory.mjs",
+        "scripts/backlog.mjs",
+        "templates/scripts/backlog.mjs",
+        "AGENTS.md",
+        "templates/AGENTS.md.tpl",
+        "skills/"
+      ],
+      "attachments": [],
+      "description": "",
+      "spec": "",
+      "acceptanceCriteria": [
+        "Implement and verify Update AGY Credits CheatSheet, model advisor, Kanban selectors, and skills for live 19-variant AGY roster (retire Flash 3.8, Argon, GPT-OSS 120B, Orchestrator Argon) across docs/CREDITS_CHEATSHEET.md, templates/docs/CREDITS_CHEATSHEET.md, scripts/lint-memory.mjs, scripts/backlog.mjs, templates/scripts/backlog.mjs, AGENTS.md, templates/AGENTS.md.tpl, skills/",
+        "Pass deterministic lint, typecheck, and automated test verification (npm test)"
+      ],
+      "annotations": {
+        "annotatedAt": "2026-12-02T03:40:49.284Z",
+        "complexityTier": "tier3_two_stage_plan",
+        "recommendedPlanModel": "Gemini 4 Argon (High) / Gemini 4 Carbon (High)",
+        "recommendedCodeModel": "Gemini 4 Neon (Medium) / Claude Sonnet 5.5 (Medium)",
+        "estimatedSavings": "55%–80% via Two-Stage Split Routing (Plan -> READY -> Code)"
+      },
+      "actionItems": [
+        {
+          "id": "FEAT-158-ACT-1",
+          "text": "Implement and verify Update AGY Credits CheatSheet, model advisor, Kanban selectors, and skills for live 19-variant AGY roster (retire Flash 3.8, Argon, GPT-OSS 120B, Orchestrator Argon) across docs/CREDITS_CHEATSHEET.md, templates/docs/CREDITS_CHEATSHEET.md, scripts/lint-memory.mjs, scripts/backlog.mjs, templates/scripts/backlog.mjs, AGENTS.md, templates/AGENTS.md.tpl, skills/",
+          "owner": "antigravity",
+          "done": true
+        },
+        {
+          "id": "FEAT-158-ACT-2",
+          "text": "Pass deterministic lint, typecheck, and automated test verification (npm test)",
+          "owner": "antigravity",
+          "done": true
+        }
+      ],
+      "branch": "main",
+      "worktree": "antigravity-memory-bank",
+      "activeBranches": [
+        "main"
+      ],
+      "startedAt": "2026-12-02T03:40:49.487Z",
+      "stateHistory": [
+        {
+          "status": "in_progress",
+          "activity": "coding",
+          "at": "2026-12-02T03:40:49.487Z"
+        },
+        {
+          "status": "done",
+          "activity": null,
+          "at": "2026-12-02T03:46:10.997Z"
+        }
+      ],
+      "completedAt": "2026-12-02T03:46:10.997Z"
     }
   ],
   "milestones": [
@@ -3877,7 +3941,5 @@
       }
     ]
   },
-  "activePlanTaskIds": [
-    "FEAT-157"
-  ]
+  "activePlanTaskIds": []
 }

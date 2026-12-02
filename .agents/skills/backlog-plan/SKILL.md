@@ -5,7 +5,7 @@ description: Structured Antigravity Planning Mode workflow (/backlog-plan FEAT-1
 
 # Backlog-Correlated Planning Mode (`/backlog-plan`)
 
-Triggered when the user invokes `/backlog-plan [TICKET_IDS or "<new ticket idea>"] [--model <model_id>] [optional_attachments]` (e.g., `/backlog-plan FEAT-101 --model gemini-4-argon-high`, `/backlog-plan "Add multi-account OAuth"`, or via the **`📐 Plan`** button / **Drag `TO DO` → `READY`** on the Kanban board).
+Triggered when the user invokes `/backlog-plan [TICKET_IDS or "<new ticket idea>"] [--model <model_id>] [optional_attachments]` (e.g., `/backlog-plan FEAT-101 --model gemini-4-carbon-high`, `/backlog-plan "Add multi-account OAuth"`, or via the **`📐 Plan`** button / **Drag `TO DO` → `READY`** on the Kanban board).
 
 Transforms the agent into an autonomous software architect that selects the best credit-optimized AGY Planning Model, explores the codebase, drafts `implementation_plan.md` & `task.md`, and places the ticket(s) into the **`READY (Planned)`** column (`status: "ready"`).
 
@@ -21,10 +21,10 @@ Transforms the agent into an autonomous software architect that selects the best
    - Switch the active agent to the user's chosen planning model by calling `swarm({ action: "model", model: "<model_id>" })` (if supported by the active runtime) and proceed immediately to Phase 1 without re-asking.
 2. **If `--model` Was Omitted** (user typed `/backlog-plan ...` directly in the prompt window):
    - First inspect the ticket's complexity (`node scripts/lint-memory.mjs --advise [TICKET_ID]`), then call **`ask_question`** to present the 4 ranked AGY Planning Model options so the user chooses their preferred credit/quality trade-off:
-     - `(Recommended) Gemini 4 Argon (High) [5–7x · Google Pool] — Best for 3+ file architecture & P0 root-cause planning`
-     - `Gemini 4 Carbon (High) [3.5–4.5x · Google Pool] — Best Q/C balance for 2–3 file backend/OAuth/DB planning`
+     - `(Recommended) Gemini 4 Carbon (High) [3.5–4.5x · Google Pool] — Best for 3+ file architecture, DB/OAuth & P0 root-cause planning`
      - `Claude Opus 5.5 (High) [6–9x · External Pool] — External quota pool frontier architect & security review`
-     - `Gemini 4 Neon (Medium) [2–3x · Google Pool] — Fast, lightweight plan for 1–2 file UI/feature tickets`
+     - `Gemini 4 Neon (High) [2–3x · Google Pool] — Balanced Q/C planning for 2–3 file feature tickets`
+     - `Gemini 4 Neon (Medium) [2–2.5x · Google Pool] — Fast, lightweight plan for 1–2 file UI/feature tickets`
    - Once the user selects an option, call `swarm({ action: "model", model: "<selected_model_id>" })` and execute Phase 1!
 
 ---
@@ -89,7 +89,7 @@ Draft or refine `<brainDir>/implementation_plan.md` (with `RequestFeedback: true
 
 1. **Request Review, Inline Comment Alignment & Two-Stage Split Model Switch Recommendation**:
    - Present the `implementation_plan.md` artifact to the user for review (supporting inline Google Docs-style comments or `/fork` for weighing alternative architectures).
-   - **Verbose Two-Stage Model Switch Coaching (`To-Do` → `Ready (Planned)` Column)**: Running `npm run backlog plan <ID>` or `npm run backlog split` automatically promotes planned tickets into the **`Ready (Planned)`** column (`status: "ready"`). Explicitly remind the user that because planning credits were invested separately to move the ticket to `READY`, they should now **switch their AGY model picker down** before clicking **Proceed** or running `/backlog-start <ID>` (e.g., from `Gemini 4 Argon (High)` / `Claude Opus 5.5 (High)` down to **`Gemini 4 Neon (Medium/High)`**, **`Gemini 4 Carbon (Medium)`**, or **`Claude Sonnet 5.5 (Medium)`** — or **`Gemini 3.8 Flash (High)`** for simple sub-tickets — saving **`55%–80%` execution credits** while preserving 100% blueprint fidelity). Only recommend **`Orchestrator (Neon/Carbon)`** if executing `3+` independent `READY` sub-tickets in parallel.
+   - **Verbose Two-Stage Model Switch Coaching (`To-Do` → `Ready (Planned)` Column)**: Running `npm run backlog plan <ID>` or `npm run backlog split` automatically promotes planned tickets into the **`Ready (Planned)`** column (`status: "ready"`). Explicitly remind the user that because planning credits were invested separately to move the ticket to `READY`, they should now **switch their AGY model picker down** before clicking **Proceed** or running `/backlog-start <ID>` (e.g., from `Gemini 4 Carbon (High)` / `Claude Opus 5.5 (High)` down to **`Gemini 4 Neon (Medium/High)`**, **`Gemini 4 Hydrogen (Medium/High)`**, or **`Claude Sonnet 5.5 (Medium)`** — saving **`55%–80%` execution credits** while preserving 100% blueprint fidelity). Only recommend **`Orchestrator (Neon/Carbon)`** if executing `3+` independent `READY` sub-tickets in parallel.
    - If the user leaves inline comments or requests adjustments, re-research the affected constraints and update `implementation_plan.md` and `task.md` in place.
 2. **Execution & `walkthrough.md` Closure (Zero-Skip Live Kanban: `TO DO` → `READY` → `IN PROGRESS` → `DONE`)**:
    - **Stage 1 (`TO DO` + `🧠 Planning...`)**: At the start of `/plan` or `/backlog-plan` (before drafting), run `node scripts/backlog.mjs stage-plan "<Title>"` via CLI (zero `modifiedFileUris`, so the blue **Proceed** button still renders!) to display the ticket in **`TO DO`** with a pulsing `🧠 Planning...` badge.

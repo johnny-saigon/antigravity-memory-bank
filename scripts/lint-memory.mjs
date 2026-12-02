@@ -148,18 +148,11 @@ function findLatestBrainStats({ resetWatermark = false } = {}) {
 const AGY_MODEL_FAMILIES = {
   googleGemini: [
     {
-      name: 'Gemini 3.8 Flash (Low | Medium | High)',
-      ids: ['gemini-3.8-flash-low', 'gemini-3.8-flash-medium', 'gemini-3.8-flash-high'],
-      pool: 'Google Quota Pool',
-      burn: '1.0x (Lowest Burn)',
-      bestFor: 'Micro-tasks, CSS/copy tweaks, docs formatting, test runs, browser/research subagents & simple CRUD'
-    },
-    {
       name: 'Gemini 4 Hydrogen (Low | Medium | High | XHigh)',
       ids: ['gemini-4-hydrogen-low', 'gemini-4-hydrogen-medium', 'gemini-4-hydrogen-high', 'gemini-4-hydrogen-xhigh'],
       pool: 'Google Quota Pool',
-      burn: '1.3x–2.0x (Agile)',
-      bestFor: 'Fast Gemini 4 coding; XHigh enables deep single-module reasoning bursts without full Argon credit cost'
+      burn: '1.0x–1.8x (Baseline / Agile)',
+      bestFor: 'Lowest-burn baseline for micro-tasks, CSS/copy tweaks, docs formatting, test runs, fast coding & XHigh single-module reasoning bursts'
     },
     {
       name: 'Gemini 4 Neon (Low | Medium | High | XHigh)',
@@ -172,25 +165,11 @@ const AGY_MODEL_FAMILIES = {
       name: 'Gemini 4 Carbon (Low | Medium | High)',
       ids: ['gemini-4-carbon-low', 'gemini-4-carbon-medium', 'gemini-4-carbon-high'],
       pool: 'Google Quota Pool',
-      burn: '3.5x–4.5x (Deep Systems)',
-      bestFor: 'Multi-file backend systems, DB/OAuth adapters, state machines, and complex cross-layer bug fixes'
-    },
-    {
-      name: 'Gemini 4 Argon (Low | Medium | High)',
-      ids: ['gemini-4-argon-low', 'gemini-4-argon-medium', 'gemini-4-argon-high'],
-      pool: 'Google Quota Pool',
-      burn: '5.0x–7.0x (Frontier Architect)',
-      bestFor: 'Stage-A /backlog-plan blueprints, cross-repo architecture, and P0 root-cause diagnosis (1-2 turns, then switch down!)'
+      burn: '3.5x–4.5x (Google Frontier / Deep Systems)',
+      bestFor: 'Stage-A /backlog-plan blueprints, multi-file backend/DB/OAuth systems, state machines, and P0 root-cause diagnosis (1-2 turns, then switch down!)'
     }
   ],
   externalModels: [
-    {
-      name: 'GPT-OSS 120B (Medium)',
-      ids: ['gpt-oss-120b-medium'],
-      pool: 'External Quota Pool (Separate Reset Clock)',
-      burn: '1.5x (Open-Weight Offload)',
-      bestFor: 'Cost-effective external quota offload for scaffolding, boilerplate, or second-opinion code review when saving Google/Claude quota'
-    },
     {
       name: 'Claude Sonnet 5.5 (Low | Medium | High)',
       ids: ['claude-sonnet-5-5-low', 'claude-sonnet-5-5-medium', 'claude-sonnet-5-5-high'],
@@ -219,14 +198,7 @@ const AGY_MODEL_FAMILIES = {
       ids: ['gemini-pro-orchestrator'],
       pool: 'Google Quota Pool (Multi-Agent Coordinator)',
       burn: '4.5x–6.5x (Multi-Module Pipeline)',
-      bestFor: 'Multi-subsystem feature pipelines & parallel cross-layer refactors where independent workers edit separate modules'
-    },
-    {
-      name: 'Orchestrator (Argon)',
-      ids: ['gemini-pro-orchestrator-argon'],
-      pool: 'Google Quota Pool (Frontier Coordinator)',
-      burn: '6.5x–10.0x (Heavyweight Swarm)',
-      bestFor: 'Large-scale multi-repo migrations or full-codebase audits (GUARDRAIL: NEVER use for 1–3 file tickets — wastes 4x+ credits!)'
+      bestFor: 'Top coordinator for multi-subsystem feature pipelines, cross-layer refactors & parallel swarms (GUARDRAIL: NEVER use for 1–3 file tickets!)'
     }
   ]
 };
@@ -266,13 +238,13 @@ function analyzeTicketCreditStrategy(task, requestedTier = null) {
       badge: '🎯 READY (PLANNED) — Stage B Workhorse Execution (Switch Model DOWN & Save 55%–80%!)',
       turnBudget: '≤ 6 Tool Turns (Blueprint already locked — execute directly!)',
       planningEconomics:
-        '✅ STAGE A PLANNING COMPLETE (Ticket is in the READY column): Do NOT burn 5x–9x frontier credits (Argon/Opus) executing a READY ticket! Switch your AGY model picker DOWN to Gemini 4 Neon (Medium) or Claude Sonnet 5.5 (Medium) and run `/effort medium /backlog-start` immediately.',
+        '✅ STAGE A PLANNING COMPLETE (Ticket is in the READY column): Do NOT burn 4.5x–9x frontier credits (Carbon High/Opus) executing a READY ticket! Switch your AGY model picker DOWN to Gemini 4 Neon (Medium) or Claude Sonnet 5.5 (Medium) and run `/effort medium /backlog-start` immediately.',
       stageAPlan: '✅ Already Completed — Ticket promoted to READY (Planned) column with locked spec/plan.',
-      stageBGoogle: 'SWITCH DOWN NOW -> Gemini 4 Neon (Medium/High) or Gemini 4 Carbon (Medium)',
+      stageBGoogle: 'SWITCH DOWN NOW -> Gemini 4 Neon (Medium/High) or Gemini 4 Hydrogen (High)',
       stageBExternal: 'SWITCH DOWN NOW -> Claude Sonnet 5.5 (Medium)',
-      stageCVerify: 'Gemini 3.8 Flash (Low/Medium) for test/lint/docs verification',
+      stageCVerify: 'Gemini 4 Hydrogen (Low/Medium) for test/lint/docs verification',
       orchestratorRule: '⚠️ Only use Orchestrator (Neon/Carbon) if executing 3+ independent READY sub-tickets in parallel.',
-      estimatedSavings: '55%–80% fewer credits vs. leaving Argon/Opus active during Stage B execution',
+      estimatedSavings: '55%–80% fewer credits vs. leaving Carbon (High)/Opus active during Stage B execution',
       promptPlan: null,
       promptExec: `/effort medium /backlog-start ${tid}`
     },
@@ -283,9 +255,9 @@ function analyzeTicketCreditStrategy(task, requestedTier = null) {
       planningEconomics:
         'SKIP separate /plan (saves ~45%–55% credits): A dedicated planning turn (~3k–5k tokens) costs as much as the 2-turn fix itself. Still create a 0-token backlog ticket first if you want release tracking, then jump straight into execution.',
       stageAPlan: 'Skip separate /backlog-plan (unnecessary overhead for 1-file low-ambiguity edits)',
-      stageBGoogle: 'Gemini 3.8 Flash (Low or Medium) — or Gemini 4 Hydrogen (Low)',
-      stageBExternal: 'GPT-OSS 120B (Medium) — or Claude Sonnet 5.5 (Low)',
-      stageCVerify: 'Gemini 3.8 Flash (Low)',
+      stageBGoogle: 'Gemini 4 Hydrogen (Low or Medium)',
+      stageBExternal: 'Claude Sonnet 5.5 (Low)',
+      stageCVerify: 'Gemini 4 Hydrogen (Low)',
       orchestratorRule: '🚫 DO NOT use Google Orchestrators here (multi-agent fan-out wastes 4x–6x credits on a 1-file edit).',
       estimatedSavings: '50%–75% fewer credits vs. leaving a frontier model active',
       promptPlan: null,
@@ -300,9 +272,9 @@ function analyzeTicketCreditStrategy(task, requestedTier = null) {
       stageAPlan: 'Optional — skip /plan if ticket spec & target components are already explicit; run `/backlog-plan` only if edge cases are unclear',
       stageBGoogle: 'Gemini 4 Neon (Medium or High) — or Gemini 4 Hydrogen (High)',
       stageBExternal: 'Claude Sonnet 5.5 (Medium)',
-      stageCVerify: 'Gemini 3.8 Flash (Medium) or stay on Gemini 4 Neon (Low)',
+      stageCVerify: 'Gemini 4 Hydrogen (Medium) or stay on Gemini 4 Neon (Low)',
       orchestratorRule: '🚫 Avoid Google Orchestrators unless splitting into 3+ independent parallel modules.',
-      estimatedSavings: '40%–60% fewer credits vs. ad-hoc chat exploration on Argon/Opus',
+      estimatedSavings: '40%–60% fewer credits vs. ad-hoc chat exploration on Carbon (High)/Opus',
       promptPlan: `/effort medium /backlog-plan ${tid}`,
       promptExec: `/effort medium /backlog-start ${tid}`
     },
@@ -312,12 +284,12 @@ function analyzeTicketCreditStrategy(task, requestedTier = null) {
       turnBudget: '≤ 8 Tool Turns per Atomic Sub-Ticket (Strict Batching + Dual-Test E2E)',
       planningEconomics:
         'SEPARATE PLANNING CREDITS FROM EXECUTION CREDITS (Saves 55%–80% credits): Jumping straight into coding a multi-file/high-risk ticket burns 10–15 frontier turns on mid-flight U-turns and broken tests. Spend 1–2 turns in `/backlog-plan` on a frontier model to lock `implementation_plan.md` & split into atomic sub-tickets (`npm run backlog split`), THEN switch down to a workhorse model for `/backlog-start`!',
-      stageAPlan: 'Google: Gemini 4 Argon (High) or Gemini 4 Carbon (High) · External: Claude Opus 5.5 (Medium/High) [1–2 turns only]',
-      stageBGoogle: 'Switch DOWN after approval -> Gemini 4 Neon (Medium/High) or Gemini 4 Carbon (Medium) [or Hydrogen XHigh for single-module deep math]',
+      stageAPlan: 'Google: Gemini 4 Carbon (High) · External: Claude Opus 5.5 (Medium/High) [1–2 turns only]',
+      stageBGoogle: 'Switch DOWN after approval -> Gemini 4 Neon (Medium/High) or Gemini 4 Hydrogen (High/XHigh)',
       stageBExternal: 'Switch DOWN after approval -> Claude Sonnet 5.5 (Medium/High)',
-      stageCVerify: 'Gemini 3.8 Flash (Medium) for test/lint/docs sync',
+      stageCVerify: 'Gemini 4 Hydrogen (Medium) for test/lint/docs sync',
       orchestratorRule: '⚠️ Use Orchestrator (Neon) or Orchestrator (Carbon) ONLY if `/backlog-plan` splits into 3+ independent non-overlapping sub-tickets you want executed in parallel.',
-      estimatedSavings: '55%–80% fewer credits vs. coding end-to-end on Argon/Opus without a plan',
+      estimatedSavings: '55%–80% fewer credits vs. coding end-to-end on Carbon (High)/Opus without a plan',
       promptPlan: `/effort high /backlog-plan ${tid}`,
       promptExec: `/effort medium /backlog-start ${tid}`
     },
@@ -326,12 +298,12 @@ function analyzeTicketCreditStrategy(task, requestedTier = null) {
       badge: '🎛️ TIER 4 · PARALLEL MULTI-SUBSYSTEM / CROSS-REPO SWARM — Orchestrator + Split Workers',
       turnBudget: '1–2 Planning Turns + Parallel Atomic Workers (≤ 6 turns/worker)',
       planningEconomics:
-        'MANDATORY BACKLOG DECOMPOSITION + ORCHESTRATOR ROUTING: Always register & split every deliverable into atomic tickets in `docs/backlog.json` first (`npm run backlog plan --from-plan --split`). Let the Orchestrator coordinate parallel workers while pinning individual workers to lower-cost models (`Gemini 3.8 Flash` / `Gemini 4 Neon`) so you get frontier coordination at workhorse execution cost.',
-      stageAPlan: 'Orchestrator (Argon) or Orchestrator (Carbon) — or Gemini 4 Argon (High) for initial blueprint & ticket split',
-      stageBGoogle: 'Coordinator: Orchestrator (Neon/Carbon) · Workers: Gemini 4 Neon (Medium) & Gemini 3.8 Flash (High)',
-      stageBExternal: 'External Review/Hard Module Worker: Claude Sonnet 5.5 (Medium) or GPT-OSS 120B (Medium)',
-      stageCVerify: 'Gemini 3.8 Flash (Low/Medium) verification worker',
-      orchestratorRule: '✅ Ideal Orchestrator fit! Remember to switch BACK to Gemini 4 Neon or 3.8 Flash immediately after the swarm finishes so you do not burn Orchestrator credits on follow-up tweaks.',
+        'MANDATORY BACKLOG DECOMPOSITION + ORCHESTRATOR ROUTING: Always register & split every deliverable into atomic tickets in `docs/backlog.json` first (`npm run backlog plan --from-plan --split`). Let the Orchestrator coordinate parallel workers while pinning individual workers to lower-cost models (`Gemini 4 Hydrogen` / `Gemini 4 Neon`) so you get frontier coordination at workhorse execution cost.',
+      stageAPlan: 'Orchestrator (Carbon) — or Gemini 4 Carbon (High) for initial blueprint & ticket split',
+      stageBGoogle: 'Coordinator: Orchestrator (Neon/Carbon) · Workers: Gemini 4 Neon (Medium) & Gemini 4 Hydrogen (High)',
+      stageBExternal: 'External Review/Hard Module Worker: Claude Sonnet 5.5 (Medium)',
+      stageCVerify: 'Gemini 4 Hydrogen (Low/Medium) verification worker',
+      orchestratorRule: '✅ Ideal Orchestrator fit! Remember to switch BACK to Gemini 4 Neon or Hydrogen immediately after the swarm finishes so you do not burn Orchestrator credits on follow-up tweaks.',
       estimatedSavings: '50%–70% higher Quality/Credit ratio vs. serial single-thread frontier loops',
       promptPlan: `/effort high /backlog-plan ${tid}`,
       promptExec: `/effort high /backlog-start ${tid}`
@@ -391,7 +363,7 @@ function getOrSetEffortProfile(requestedTier = null, explicitTaskId = null) {
     low: {
       label: '⚡ LOW EFFORT (Fast Execution · Boilerplate UI / Copy / Config / Simple CRUD)',
       turnBudget: '≤ 4 Tool Turns per Fix (1 turn read, 1 turn edit, 1 turn check)',
-      modelRec: 'Google: Gemini 3.8 Flash (Low/Med) · Hydrogen (Low) | External: GPT-OSS 120B (Med) · Sonnet 5.5 (Low)',
+      modelRec: 'Google: Gemini 4 Hydrogen (Low/Med) | External: Claude Sonnet 5.5 (Low)',
       planGate: 'Skip separate /plan (direct /backlog-start saves ~50% credits)'
     },
     medium: {
@@ -402,14 +374,14 @@ function getOrSetEffortProfile(requestedTier = null, explicitTaskId = null) {
     },
     high: {
       label: '🧠 HIGH EFFORT (Deep Architecture · Multi-File Features, OAuth/DB & P0 Bugs)',
-      turnBudget: '≤ 8 Tool Turns per Fix (Two-Stage Split Routing: Plan on Argon/Carbon/Opus -> Execute on Neon/Sonnet)',
-      modelRec: 'Stage A Plan: Gemini 4 Argon/Carbon (High) · Claude Opus 5.5 (Med/High) -> Stage B Exec: Gemini 4 Neon (Med) · Sonnet 5.5 (Med)',
+      turnBudget: '≤ 8 Tool Turns per Fix (Two-Stage Split Routing: Plan on Carbon High/Opus -> Execute on Neon/Sonnet)',
+      modelRec: 'Stage A Plan: Gemini 4 Carbon (High) · Claude Opus 5.5 (Med/High) -> Stage B Exec: Gemini 4 Neon (Med) · Sonnet 5.5 (Med)',
       planGate: 'MANDATORY separate `/backlog-plan` + atomic ticket split BEFORE modifying files (saves 55%–80% credits)'
     },
     xhigh: {
       label: '🧠🔥 XHIGH EFFORT (Maximum Thinking Burst / Multi-Agent Swarm Orchestration)',
       turnBudget: '1–2 Planning Turns + Atomic Parallel Workers (≤ 6 turns/worker)',
-      modelRec: 'Single-Module Deep Burst: Gemini 4 Neon/Hydrogen (XHigh) | Swarm: Orchestrator (Neon/Carbon/Argon) + Flash/Neon workers',
+      modelRec: 'Single-Module Deep Burst: Gemini 4 Neon/Hydrogen (XHigh) | Swarm: Orchestrator (Neon/Carbon) + Hydrogen/Neon workers',
       planGate: 'MANDATORY `/backlog-plan` + `npm run backlog split` before spawning Orchestrator/Swarm workers'
     }
   };
@@ -430,9 +402,9 @@ function printVerboseAgyModelAdvisor(strategy, activeTask) {
   console.log(`     4) Stage C — Verify & Docs Sync:     ${strategy.stageCVerify}`);
   console.log(`     5) Google Orchestrator Guardrail:    ${strategy.orchestratorRule}`);
   console.log('\n   ⚖️  Dual Quota-Pool Balancing (Independent 4h Reset Clocks):');
-  console.log('     • Pool 1 (Google):   Gemini 3.8 Flash · Gemini 4 (Hydrogen / Neon / Carbon / Argon) · Orchestrator (Neon / Carbon / Argon)');
-  console.log('     • Pool 2 (External): Claude Sonnet 5.5 · Claude Opus 5.5 · GPT-OSS 120B (Medium)');
-  console.log('     • Pro Tip: If Pool 1 drops below 30%, shift routine execution to Claude Sonnet 5.5 (Med) or GPT-OSS 120B (Med) instead of hitting a wall!');
+  console.log('     • Pool 1 (Google):   Gemini 4 (Hydrogen / Neon / Carbon) · Orchestrator (Neon / Carbon)');
+  console.log('     • Pool 2 (External): Claude Sonnet 5.5 · Claude Opus 5.5');
+  console.log('     • Pro Tip: If Pool 1 drops below 30%, shift routine execution to Claude Sonnet 5.5 (Low/Med) instead of hitting a wall!');
   if (activeTask) {
     console.log('\n   🚀 Copy-Paste Optimal Kickoff Commands:');
     if (strategy.promptPlan) console.log(`     • Step 1 (Plan & Split):  ${strategy.promptPlan}`);
