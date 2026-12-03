@@ -925,6 +925,16 @@ This board tracks active development tickets, feature backlogs, architecture ini
 
 ---
 
+### FEAT-159: Fix GitHub Actions Memory Bank CI failures: ignore ephemeral git-ignored backlog.html links in docs/INDEX.md lint and serialize/rebase CI auto-sync pushes
+- **Status:** Completed (`DONE`)
+- **Priority:** High
+- **Components:** `scripts/lint-memory.mjs`, `scripts/sync-living-docs.mjs`, `templates/scripts/sync-living-docs.mjs`, `templates/github/workflows/memory-bank-sync.yml.tpl`, `.github/workflows/memory-bank-sync.yml`, `tests/cli-e2e.test.mjs`
+- **Acceptance Criteria:**
+  - [x] Implement and verify Fix GitHub Actions Memory Bank CI failures: ignore ephemeral git-ignored backlog.html links in docs/INDEX.md lint and serialize/rebase CI auto-sync pushes across scripts/lint-memory.mjs, scripts/sync-living-docs.mjs, templates/scripts/sync-living-docs.mjs, templates/github/workflows/memory-bank-sync.yml.tpl, .github/workflows/memory-bank-sync.yml, tests/cli-e2e.test.mjs
+  - [x] Add both a non-regression unit/component test and an E2E test verifying the fix
+
+---
+
 ## 2. Active Quality Assurance & Release Validation
 
 ### FEAT-111: Automated Zero-Dependency E2E CLI Test Suite (init, upgrade, sync, export, uninstall)

@@ -1,6 +1,6 @@
 {
   "version": "1.0.0",
-  "lastUpdated": "2026-12-02T03:46:10.999Z",
+  "lastUpdated": "2026-12-03T09:56:36.647Z",
   "project": "antigravity-memory-bank",
   "tasks": [
     {
@@ -3906,6 +3906,68 @@
         }
       ],
       "completedAt": "2026-12-02T03:46:10.997Z"
+    },
+    {
+      "id": "FEAT-159",
+      "type": "bug",
+      "title": "Fix GitHub Actions Memory Bank CI failures: ignore ephemeral git-ignored backlog.html links in docs/INDEX.md lint and serialize/rebase CI auto-sync pushes",
+      "status": "done",
+      "priority": "high",
+      "components": [
+        "scripts/lint-memory.mjs",
+        "scripts/sync-living-docs.mjs",
+        "templates/scripts/sync-living-docs.mjs",
+        "templates/github/workflows/memory-bank-sync.yml.tpl",
+        ".github/workflows/memory-bank-sync.yml",
+        "tests/cli-e2e.test.mjs"
+      ],
+      "attachments": [],
+      "description": "",
+      "spec": "",
+      "acceptanceCriteria": [
+        "Implement and verify Fix GitHub Actions Memory Bank CI failures: ignore ephemeral git-ignored backlog.html links in docs/INDEX.md lint and serialize/rebase CI auto-sync pushes across scripts/lint-memory.mjs, scripts/sync-living-docs.mjs, templates/scripts/sync-living-docs.mjs, templates/github/workflows/memory-bank-sync.yml.tpl, .github/workflows/memory-bank-sync.yml, tests/cli-e2e.test.mjs",
+        "Add both a non-regression unit/component test and an E2E test verifying the fix"
+      ],
+      "annotations": {
+        "annotatedAt": "2026-12-03T09:54:55.443Z",
+        "complexityTier": "tier3_two_stage_plan",
+        "recommendedPlanModel": "Gemini 4 Carbon (High) / Claude Opus 5.5 (High)",
+        "recommendedCodeModel": "Gemini 4 Neon (Medium) / Claude Sonnet 5.5 (Medium)",
+        "estimatedSavings": "55%–80% via Two-Stage Split Routing (Plan -> READY -> Code)"
+      },
+      "actionItems": [
+        {
+          "id": "FEAT-159-ACT-1",
+          "text": "Implement and verify Fix GitHub Actions Memory Bank CI failures: ignore ephemeral git-ignored backlog.html links in docs/INDEX.md lint and serialize/rebase CI auto-sync pushes across scripts/lint-memory.mjs, scripts/sync-living-docs.mjs, templates/scripts/sync-living-docs.mjs, templates/github/workflows/memory-bank-sync.yml.tpl, .github/workflows/memory-bank-sync.yml, tests/cli-e2e.test.mjs",
+          "owner": "antigravity",
+          "done": true
+        },
+        {
+          "id": "FEAT-159-ACT-2",
+          "text": "Add both a non-regression unit/component test and an E2E test verifying the fix",
+          "owner": "antigravity",
+          "done": true
+        }
+      ],
+      "branch": "main",
+      "worktree": "antigravity-memory-bank",
+      "activeBranches": [
+        "main"
+      ],
+      "startedAt": "2026-12-03T09:56:36.378Z",
+      "stateHistory": [
+        {
+          "status": "in_progress",
+          "activity": "coding",
+          "at": "2026-12-03T09:56:36.378Z"
+        },
+        {
+          "status": "done",
+          "activity": null,
+          "at": "2026-12-03T09:56:36.645Z"
+        }
+      ],
+      "completedAt": "2026-12-03T09:56:36.645Z"
     }
   ],
   "milestones": [

@@ -781,6 +781,8 @@ if (fsSync.existsSync(docsIndexFull)) {
   while ((m = linkRe.exec(indexRaw)) !== null) {
     const linkTarget = m[1];
     if (/^(https?:|mailto:|file:)/i.test(linkTarget)) continue;
+    // FEAT-159: backlog.html is an ephemeral git-ignored generated artifact (absent in fresh CI checkouts)
+    if (/(^|\/)backlog\.html$/i.test(linkTarget)) continue;
     const resolved = path.resolve(path.dirname(docsIndexFull), linkTarget);
     if (!fsSync.existsSync(resolved)) {
       console.error(`❌ Broken relative link in docs/INDEX.md: '${linkTarget}'`);

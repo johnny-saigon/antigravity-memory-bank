@@ -6,6 +6,10 @@ on:
   pull_request:
     branches: [main]
 
+concurrency:
+  group: memory-bank-sync-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   audit-and-sync:
     name: Audit Line Budget & Sync Context
@@ -40,6 +44,7 @@ jobs:
             git add memory-bank/
             if ! git diff --cached --quiet; then
               git commit -m "docs(memory): auto-sync context from main push [skip ci]"
+              git pull --rebase --autostash origin main
               git push
             fi
           fi

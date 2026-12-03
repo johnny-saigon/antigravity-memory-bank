@@ -2212,6 +2212,70 @@ describe('FEAT-111: Zero-Dependency E2E CLI Lifecycle (init, upgrade, sync, expo
     }
   });
 
+  test('3t. FEAT-159: CI lint ignores ephemeral git-ignored backlog.html links in docs/INDEX.md and CI workflow serializes & rebases pushes', () => {
+    const ciRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'ag-ci-lint-e2e-'));
+    try {
+      fs.mkdirSync(path.join(ciRepo, 'memory-bank'), { recursive: true });
+      fs.mkdirSync(path.join(ciRepo, 'docs', 'architecture'), { recursive: true });
+      fs.mkdirSync(path.join(ciRepo, 'docs', 'design'), { recursive: true });
+      fs.mkdirSync(path.join(ciRepo, 'docs', 'quality'), { recursive: true });
+      fs.mkdirSync(path.join(ciRepo, 'docs', 'operations'), { recursive: true });
+      fs.writeFileSync(path.join(ciRepo, 'memory-bank', 'projectbrief.md'), '# CI Test\n', 'utf8');
+
+      const requiredDocs = [
+        'docs/architecture/LOGICAL_ARCHITECTURE.md',
+        'docs/architecture/TECHNICAL_ARCHITECTURE.md',
+        'docs/architecture/SECURITY_AND_COMPLIANCE.md',
+        'docs/design/DESIGN.md',
+        'docs/design/UX_BRIEF.md',
+        'docs/design/BRAND_BOOK.md',
+        'docs/quality/TEST_PLAN_AND_SUITES.md',
+        'docs/quality/BUG_FIX_RECORDS.md',
+        'docs/operations/MIGRATION_AND_RELEASE_LOG.md'
+      ];
+      for (const rel of requiredDocs) {
+        fs.writeFileSync(path.join(ciRepo, rel), `# ${rel}\n`, 'utf8');
+      }
+
+      // Fresh CI checkout: docs/INDEX.md links to ephemeral git-ignored backlog.html (which does NOT exist on disk)
+      fs.writeFileSync(
+        path.join(ciRepo, 'docs', 'INDEX.md'),
+        '# Living Docs Index\n- [Kanban](backlog.html)\n- [Arch](architecture/LOGICAL_ARCHITECTURE.md)\n',
+        'utf8'
+      );
+
+      const lintOut = execFileSync(process.execPath, [path.join(REPO_ROOT, 'scripts', 'lint-memory.mjs')], {
+        cwd: ciRepo,
+        encoding: 'utf8'
+      });
+      assert.match(lintOut, /0 broken links in docs\/INDEX\.md/);
+
+      // Verify genuine broken links still fail
+      fs.writeFileSync(
+        path.join(ciRepo, 'docs', 'INDEX.md'),
+        '# Living Docs Index\n- [Kanban](backlog.html)\n- [Missing](architecture/DOES_NOT_EXIST.md)\n',
+        'utf8'
+      );
+      let failedOnRealBroken = false;
+      try {
+        execFileSync(process.execPath, [path.join(REPO_ROOT, 'scripts', 'lint-memory.mjs')], {
+          cwd: ciRepo,
+          stdio: 'pipe'
+        });
+      } catch {
+        failedOnRealBroken = true;
+      }
+      assert.equal(failedOnRealBroken, true, 'FEAT-159: lint-memory.mjs must still fail on genuine broken links in docs/INDEX.md');
+
+      // Verify CI workflow template serializes pushes and rebases before git push
+      const ciTpl = fs.readFileSync(path.join(REPO_ROOT, 'templates', 'github', 'workflows', 'memory-bank-sync.yml.tpl'), 'utf8');
+      assert.match(ciTpl, /concurrency:/);
+      assert.match(ciTpl, /git pull --rebase --autostash origin main/);
+    } finally {
+      fs.rmSync(ciRepo, { recursive: true, force: true });
+    }
+  });
+
   test('4. export & uninstall: archives consolidated memory backup and cleanly removes Memory Bank files', () => {
     const exportOut = execFileSync(process.execPath, [CLI_PATH, 'export', tmpRepo], {
       cwd: tmpRepo,

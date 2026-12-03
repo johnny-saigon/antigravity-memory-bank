@@ -1838,6 +1838,8 @@ export function validateLivingDocsHierarchy(targetDir) {
     while ((m = linkRe.exec(raw)) !== null) {
       const linkTarget = m[1];
       if (/^(https?:|mailto:|file:)/i.test(linkTarget)) continue;
+      // FEAT-159: backlog.html is an ephemeral git-ignored generated artifact (absent in fresh CI checkouts)
+      if (/(^|\/)backlog\.html$/i.test(linkTarget)) continue;
       const resolved = path.resolve(path.dirname(indexPath), linkTarget);
       if (!fsSync.existsSync(resolved)) {
         brokenLinks.push(linkTarget);
