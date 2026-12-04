@@ -666,12 +666,18 @@ for (const rootRuleName of ['AGENTS.md', 'GEMINI.md', 'templates/AGENTS.md.tpl']
   if (fsSync.existsSync(fullRootRule)) {
     const content = await fs.readFile(fullRootRule, 'utf8');
     const nonEmptyLines = content.trimEnd().split('\n').length;
-    if (nonEmptyLines > MAX_ROOT_RULE_LINES) {
-      console.error(`❌ Token Bloat Trap in ${rootRuleName}: ${nonEmptyLines} lines (exceeds root cap of ${MAX_ROOT_RULE_LINES} lines). Move domain details into .agents/rules/ with trigger: model_decision.`);
-      violations++;
-    } else if (/@\[[^\]]+\]\(memory-bank\/[^)]+\)/.test(content)) {
+    const isCustomProjectAgents =
+      rootRuleName === 'AGENTS.md' &&
+      !/^#\s+Antigravity Agent Directives\s+[—-]/m.test(content) &&
+      !/@\[[^\]]+\]\(memory-bank\/[^)]+\)/.test(content);
+    if (/@\[[^\]]+\]\(memory-bank\/[^)]+\)/.test(content)) {
       console.error(`❌ Token Bloat Trap in ${rootRuleName}: Contains @[...](memory-bank/...) inline expansion which injects memory-bank files on every turn. Use standard [Label](memory-bank/...) links in ${rootRuleName} and bridge via .agents/rules/memory-*.md.`);
       violations++;
+    } else if (nonEmptyLines > MAX_ROOT_RULE_LINES && !isCustomProjectAgents) {
+      console.error(`❌ Token Bloat Trap in ${rootRuleName}: ${nonEmptyLines} lines (exceeds root cap of ${MAX_ROOT_RULE_LINES} lines). Move domain details into .agents/rules/ with trigger: model_decision.`);
+      violations++;
+    } else if (nonEmptyLines > MAX_ROOT_RULE_LINES && isCustomProjectAgents) {
+      console.log(`ℹ️ Custom project ${rootRuleName} preserved (${nonEmptyLines} lines — FEAT-156 non-intrusiveness rule)`);
     } else {
       console.log(`✅ Root directives lean: ${rootRuleName} (${nonEmptyLines}/${MAX_ROOT_RULE_LINES} lines, 0 inline @-expansions)`);
     }
