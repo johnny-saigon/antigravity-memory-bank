@@ -1,6 +1,7 @@
 # antigravity-memory-bank — Progress Tracker & Acceptance Matrix
 
 ## 1. High-Level Milestone Tracking
+- [x] **fix(lint): preserve custom non-template project AGENTS.md per FEAT-156** (`399bd30`)
 - [x] **fix(fleet): restore canonical lint-memory.mjs, guard trickle-up against stripped stubs, and sync self-worktree parity** (`d7395e6`)
 - [x] **feat(cli): add global /start-all skill and CLI fleet start across all Memory Bank repos and worktrees (FEAT-157)** (`335f51b`)
 - [x] **fix(cli): enforce immutable project repository non-intrusiveness rule (FEAT-156)** (`9136d75`)
