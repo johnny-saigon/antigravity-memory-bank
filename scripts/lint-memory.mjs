@@ -720,8 +720,10 @@ const parityPairs = [
   ['scripts/backlog.mjs', 'templates/scripts/backlog.mjs'],
   ['scripts/sync-memory-context.mjs', 'templates/scripts/sync-memory-context.mjs'],
   ['scripts/sync-living-docs.mjs', 'templates/scripts/sync-living-docs.mjs'],
+  ['scripts/notebooklm-advisor.mjs', 'templates/scripts/notebooklm-advisor.mjs'],
   ['skills/start/SKILL.md', '.agents/skills/start/SKILL.md'],
   ['skills/start-all/SKILL.md', '.agents/skills/start-all/SKILL.md'],
+  ['skills/notebooklm/SKILL.md', '.agents/skills/notebooklm/SKILL.md'],
   ['skills/backlog-add/SKILL.md', '.agents/skills/backlog-add/SKILL.md'],
   ['skills/backlog-start/SKILL.md', '.agents/skills/backlog-start/SKILL.md'],
   ['skills/backlog-plan/SKILL.md', '.agents/skills/backlog-plan/SKILL.md'],
@@ -901,6 +903,31 @@ if (fsSync.existsSync(backlogJsonFull)) {
     console.error(`❌ docs/backlog.json: Invalid JSON (${err.message})`);
     violations++;
   }
+}
+
+// 5. Behavioral Testing Paradigm Hygiene Audit (QA-782: Non-blocking Grep-as-E2E Detector)
+const grepAsE2EWarnings = [];
+const candidateTestRoots = ['__tests__', 'tests', 'apps/mobile/__tests__', 'apps/web/tests', 'server/__tests__'];
+for (const relRoot of candidateTestRoots) {
+  const absRoot = path.join(process.cwd(), relRoot);
+  if (!fsSync.existsSync(absRoot) || !fsSync.statSync(absRoot).isDirectory()) continue;
+  for (const entry of fsSync.readdirSync(absRoot)) {
+    if (!/\.(test|spec)\.(ts|tsx|js|jsx|mjs)$/.test(entry)) continue;
+    const absTest = path.join(absRoot, entry);
+    try {
+      const src = fsSync.readFileSync(absTest, 'utf8');
+      const e2eBlocks = src.match(/(?:it|test)\(\s*["'`][^"'`]*\bE2E\b[^"'`]*["'`][\s\S]{0,1200}?\}\);/g) || [];
+      for (const block of e2eBlocks) {
+        if (block.includes('readFileSync') && block.includes('.toContain(') && !/\b(fetch|spawnSync|execFileSync|invoke|openurl|swift test)\b/.test(block)) {
+          grepAsE2EWarnings.push(`${relRoot}/${entry}`);
+          break;
+        }
+      }
+    } catch {}
+  }
+}
+if (grepAsE2EWarnings.length > 0) {
+  console.log(`⚠️ Testing Paradigm Advisory (QA-782): Potential Grep-as-E2E source-string test(s) detected in [${grepAsE2EWarnings.join(', ')}] — reclassify as 'Prebuild Static Config Guard' or replace with executable behavioral/warm N->N+1 tests.`);
 }
 
 if (totalFilesChecked === 0 && parityChecked === 0) {

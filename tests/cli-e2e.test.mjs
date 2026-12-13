@@ -2276,6 +2276,131 @@ describe('FEAT-111: Zero-Dependency E2E CLI Lifecycle (init, upgrade, sync, expo
     }
   });
 
+  test('3u. FEAT-160: selectable NotebookLM strategies (S1-S5), 5-detector proactive suggestion engine, SHA-256 staleness, model_decision rule & zero unapproved uploads', () => {
+    const nlmRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'agmb-feat160-nlm-'));
+    try {
+      execFileSync('git', ['init', '-b', 'main'], { cwd: nlmRepo, stdio: 'pipe' });
+      execFileSync('git', ['config', 'user.email', 'ci@test.local'], { cwd: nlmRepo, stdio: 'pipe' });
+      execFileSync('git', ['config', 'user.name', 'CI'], { cwd: nlmRepo, stdio: 'pipe' });
+      fs.writeFileSync(path.join(nlmRepo, 'package.json'), JSON.stringify({ name: 'nlm-demo-app', version: '1.0.0' }, null, 2));
+
+      // Seed heavy >150-line DESIGN_SYSTEM.md, binary PDF attachment, and open backlog ticket with external + Google Drive URLs
+      const heavyDesignContent = '# Design System\n' + Array.from({ length: 220 }, (_, i) => `- Token ${i + 1}: color-brand-${i + 1} = #112233`).join('\n') + '\n';
+      fs.writeFileSync(path.join(nlmRepo, 'DESIGN_SYSTEM.md'), heavyDesignContent, 'utf8');
+      fs.mkdirSync(path.join(nlmRepo, 'docs', 'attachments', 'FEAT-101'), { recursive: true });
+      fs.writeFileSync(path.join(nlmRepo, 'docs', 'attachments', 'FEAT-101', 'api-spec.pdf'), '%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n', 'utf8');
+      fs.writeFileSync(
+        path.join(nlmRepo, 'docs', 'backlog.json'),
+        JSON.stringify({
+          project: 'nlm-demo-app',
+          tasks: [
+            {
+              id: 'FEAT-101',
+              type: 'feature',
+              title: 'Integrate Partner API',
+              status: 'todo',
+              priority: 'high',
+              description: 'Follow https://docs.example.com/partner-api-v2 and https://docs.google.com/document/d/abc123/edit'
+            }
+          ]
+        }, null, 2),
+        'utf8'
+      );
+
+      execFileSync(process.execPath, [CLI_PATH, 'init', nlmRepo, '-y', '--no-organize'], { cwd: nlmRepo, env: testEnv, stdio: 'pipe' });
+      execFileSync(process.execPath, [CLI_PATH, 'upgrade', nlmRepo, '-y', '--no-trickle-up'], { cwd: nlmRepo, env: testEnv, stdio: 'pipe' });
+
+      // 1. FEAT-156 Non-Intrusiveness: DESIGN_SYSTEM.md stays untouched byte-for-byte
+      assert.equal(fs.readFileSync(path.join(nlmRepo, 'DESIGN_SYSTEM.md'), 'utf8'), heavyDesignContent);
+      assert.equal(fs.existsSync(path.join(nlmRepo, 'scripts', 'notebooklm-advisor.mjs')), true);
+      assert.equal(fs.existsSync(path.join(nlmRepo, '.agents', 'skills', 'notebooklm', 'SKILL.md')), true);
+
+      // 2. Zero-token read-only suggest --json fires 4 initial detectors without mutating .agents/notebooklm.json
+      const suggestRaw = execFileSync(process.execPath, [CLI_PATH, 'notebooklm', 'suggest', '--json'], {
+        cwd: nlmRepo,
+        env: testEnv,
+        encoding: 'utf8'
+      });
+      const report = JSON.parse(suggestRaw);
+      assert.equal(fs.existsSync(path.join(nlmRepo, '.agents', 'notebooklm.json')), false, 'Read-only suggest must NOT create config file');
+      const detectors = new Set(report.suggestions.map((s) => s.detector));
+      assert.equal(detectors.has('notebook_cluster_bootstrap'), true, 'Expected notebook_cluster_bootstrap detector');
+      assert.equal(detectors.has('heavy_markdown_spec'), true, 'Expected heavy_markdown_spec detector');
+      assert.equal(detectors.has('binary_media_asset'), true, 'Expected binary_media_asset detector');
+      assert.equal(detectors.has('backlog_external_urls'), true, 'Expected backlog_external_urls detector');
+      assert.ok(report.totalEstTokensSavedPerTurn > 1000, 'Expected positive Turn-1 token savings estimate');
+
+      // 3. Per-project strategy toggling (disable S4 -> verify persisted)
+      execFileSync(process.execPath, [path.join(nlmRepo, 'scripts', 'notebooklm-advisor.mjs'), 'disable', 'S4'], {
+        cwd: nlmRepo,
+        env: testEnv,
+        stdio: 'pipe'
+      });
+      const cfgAfterDisable = JSON.parse(fs.readFileSync(path.join(nlmRepo, '.agents', 'notebooklm.json'), 'utf8'));
+      assert.deepEqual(cfgAfterDisable.enabledStrategies, ['S1', 'S2', 'S3', 'S5']);
+
+      // 4. Bind notebook -> generates .agents/rules/memory-notebooklm.md with valid trigger: model_decision frontmatter
+      execFileSync(
+        process.execPath,
+        [path.join(nlmRepo, 'scripts', 'notebooklm-advisor.mjs'), 'bind', 'nlm-demo-design', '11111111-2222-3333-4444-555555555555', '--role', 'design', '--title', 'Demo Design'],
+        { cwd: nlmRepo, env: testEnv, stdio: 'pipe' }
+      );
+      const nlmRulePath = path.join(nlmRepo, '.agents', 'rules', 'memory-notebooklm.md');
+      assert.equal(fs.existsSync(nlmRulePath), true, 'Binding notebook with S2 enabled must generate memory-notebooklm.md');
+      const ruleText = fs.readFileSync(nlmRulePath, 'utf8');
+      assert.match(ruleText, /^---\ntrigger: model_decision\ndescription:/m);
+      assert.match(ruleText, /nlm-demo-design/);
+
+      // 5. Record source + modify DESIGN_SYSTEM.md -> SHA-256 stale_ingested_source detector fires
+      execFileSync(
+        process.execPath,
+        [path.join(nlmRepo, 'scripts', 'notebooklm-advisor.mjs'), 'record-source', 'DESIGN_SYSTEM.md', 'nlm-demo-design', '--source-id', 'src-001', '--type', 'file'],
+        { cwd: nlmRepo, env: testEnv, stdio: 'pipe' }
+      );
+      fs.appendFileSync(path.join(nlmRepo, 'DESIGN_SYSTEM.md'), '- Token 221: color-accent = #ff00aa\n', 'utf8');
+      const staleReport = JSON.parse(
+        execFileSync(process.execPath, [path.join(nlmRepo, 'scripts', 'notebooklm-advisor.mjs'), 'suggest', '--json'], {
+          cwd: nlmRepo,
+          env: testEnv,
+          encoding: 'utf8'
+        })
+      );
+      assert.equal(
+        staleReport.suggestions.some((s) => s.detector === 'stale_ingested_source' && s.path === 'DESIGN_SYSTEM.md'),
+        true,
+        'Modifying an ingested local file must trigger SHA-256 stale_ingested_source suggestion'
+      );
+
+      // 6. Dismiss suppression + lint-memory.mjs passes cleanly on generated rule
+      execFileSync(
+        process.execPath,
+        [path.join(nlmRepo, 'scripts', 'notebooklm-advisor.mjs'), 'dismiss', 'https://docs.example.com/partner-api-v2'],
+        { cwd: nlmRepo, env: testEnv, stdio: 'pipe' }
+      );
+      const afterDismiss = JSON.parse(
+        execFileSync(process.execPath, [path.join(nlmRepo, 'scripts', 'notebooklm-advisor.mjs'), 'suggest', '--json'], {
+          cwd: nlmRepo,
+          env: testEnv,
+          encoding: 'utf8'
+        })
+      );
+      assert.equal(
+        afterDismiss.suggestions.some((s) => s.key === 'https://docs.example.com/partner-api-v2'),
+        false,
+        'Dismissed suggestion must be suppressed'
+      );
+
+      // Linter must validate generated .agents/rules/memory-notebooklm.md with 0 violations
+      execFileSync(process.execPath, [path.join(nlmRepo, 'scripts', 'lint-memory.mjs')], {
+        cwd: nlmRepo,
+        env: testEnv,
+        stdio: 'pipe'
+      });
+    } finally {
+      fs.rmSync(nlmRepo, { recursive: true, force: true });
+    }
+  });
+
   test('4. export & uninstall: archives consolidated memory backup and cleanly removes Memory Bank files', () => {
     const exportOut = execFileSync(process.execPath, [CLI_PATH, 'export', tmpRepo], {
       cwd: tmpRepo,

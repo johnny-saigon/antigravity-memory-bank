@@ -935,6 +935,19 @@ This board tracks active development tickets, feature backlogs, architecture ini
 
 ---
 
+### FEAT-160: Selectable NotebookLM + Antigravity Automation Strategies & Proactive Notebook/Source Suggestion Engine
+- **Status:** Completed (`DONE`)
+- **Priority:** High
+- **Components:** `lib/notebooklm-advisor.mjs`, `scripts/notebooklm-advisor.mjs`, `templates/scripts/notebooklm-advisor.mjs`, `scripts/backlog.mjs`, `templates/scripts/backlog.mjs`, `bin/cli.mjs`, `skills/notebooklm/SKILL.md`, `.agents/skills/notebooklm/SKILL.md`, `tests/cli-e2e.test.mjs`
+- **Description:** Selectable NotebookLM Automation Strategies, Smart Notebook/Source Suggestion Engine & Fleet Deployment
+- **Technical Specification:**
+  Selectable NotebookLM Automation Strategies, Smart Notebook/Source Suggestion Engine & Fleet Deployment
+- **Acceptance Criteria:**
+  - [x] Implement and verify Selectable NotebookLM Automation Strategies, Smart Notebook/Source Suggestion Engine & Fleet Deployment across lib/brick-engine.mjs
+  - [x] Pass deterministic lint, typecheck, and automated test verification (npm test)
+
+---
+
 ## 2. Active Quality Assurance & Release Validation
 
 ### FEAT-111: Automated Zero-Dependency E2E CLI Test Suite (init, upgrade, sync, export, uninstall)

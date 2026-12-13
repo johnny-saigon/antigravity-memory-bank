@@ -10,7 +10,7 @@ Whenever `/start` is executed or a new session begins, **always execute `/clear`
 0. **Mandatory Pre-Bootstrap `/clear` & `/compact` Pre-Flight (Run First — Zero Context or History Lost)**:
    - In a single chained shell call, execute the `/clear` state-checkpoint (`sync-memory-context.mjs`), backlog render, non-destructive delta watermark reset (`lint-memory.mjs --clear`), git status, and backlog check:
      ```bash
-     node scripts/sync-memory-context.mjs --quiet && node scripts/backlog.mjs render && node scripts/lint-memory.mjs --clear && git status -s && git log -n 3 --oneline && npm run backlog list
+     node scripts/sync-memory-context.mjs --quiet && node scripts/backlog.mjs render && node scripts/lint-memory.mjs --clear && (node scripts/notebooklm-advisor.mjs --compact || true) && git status -s && git log -n 3 --oneline && npm run backlog list
      ```
    - All commits, architectural decisions, and ticket updates are persisted into `memory-bank/*.md` and `docs/backlog.json` while keeping 100% of `.system_generated/logs/transcript.jsonl` untouched on disk (zero history is ever deleted or lost) and advancing `compaction_watermark.json` so only post-`/start` delta tokens are measured.
    - If `lint-memory.mjs --clear` reports accumulated uncompacted conversation history (`> 25k tokens/turn`), immediately flag **`⚠️ Thread History Detected — Run /compact now (or Cmd/Ctrl+N -> /start)`** at the top of your response (since `/compact` is a native Antigravity chat UI command).

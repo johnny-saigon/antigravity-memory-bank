@@ -13,7 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import readline from 'node:readline/promises';
-import { execSync } from 'node:child_process';
+import { execSync, execFileSync } from 'node:child_process';
 import { stdin as input, stdout as output } from 'node:process';
 import { scrapeHistoricalContext } from '../lib/context-scraper.mjs';
 import { adaptExistingBacklog } from '../lib/backlog-adapter.mjs';
@@ -26,6 +26,7 @@ import {
   runBrickDoctor,
 } from '../lib/brick-engine.mjs';
 import { synthesizeLivingDocs, validateLivingDocsHierarchy } from '../lib/docs-synthesizer.mjs';
+import { scanWorkspaceNotebookOpportunities } from '../scripts/notebooklm-advisor.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -44,6 +45,7 @@ function parseCliArgs(argv) {
   const options = {
     command: 'init',
     fleetAction: 'upgrade',
+    notebooklmArgs: [],
     author: null,
     acceptTicketId: null,
     noWorktrees: false,
@@ -110,6 +112,10 @@ function parseCliArgs(argv) {
     } else if (a === 'start-all' || a === 'fleet-start') {
       options.command = 'fleet';
       options.fleetAction = 'start';
+    } else if (a === 'notebooklm' || a === 'nlm') {
+      options.command = 'notebooklm';
+      options.notebooklmArgs = args.slice(i + 1);
+      break;
     } else if (a === 'trickle-up' || a === 'trickle') {
       options.command = 'trickle-up';
     } else if (a === '--author' && args[i + 1]) {
@@ -188,6 +194,7 @@ Commands:
   organize [options]     Coherently organize repository root, docs/, .gitignore, and AI-native structure
   sync [options]         Incrementally sync git history and accomplishments into context
   upgrade [options]      Upgrade Memory Bank to v1.5 (3-artifact planning mode, root organizer, zero-token backlog)
+  notebooklm [cmd]       Manage selectable NotebookLM strategies (S1-S5) & proactive source suggestions
   export [options]       Export project memory & context to markdown and archive
   uninstall [options]    Cleanly uninstall Memory Bank (automatically exports context first)
 
@@ -343,6 +350,7 @@ async function exportMemory(targetDir, exportDir) {
     '.agents/rules/negative-constraints.md',
     '.agents/rules/brick-governance.md',
     '.agents/rules/docs-living-specs.md',
+    '.agents/rules/testing-paradigm.md',
     '.agents/skills/start/SKILL.md',
     '.agents/skills/update-memory/SKILL.md',
     '.agents/skills/backlog-start/SKILL.md',
@@ -353,6 +361,10 @@ async function exportMemory(targetDir, exportDir) {
     '.agents/plugins/memory-bank/skills/backlog-start/SKILL.md',
     'scripts/backlog.mjs',
     'scripts/sync-living-docs.mjs',
+    'scripts/notebooklm-advisor.mjs',
+    '.agents/notebooklm.json',
+    '.agents/rules/memory-notebooklm.md',
+    '.agents/skills/notebooklm/SKILL.md',
     'docs/INDEX.md',
     'docs/backlog.json',
     'docs/BACKLOG_GUIDE.md',
@@ -478,8 +490,8 @@ async function uninstallMemory(targetDir, opts, detected) {
     console.log('  ✓ Removed memory-bank/');
   } catch {}
 
-  // 3. Remove skills: start, start-all, update-memory, backlog-start, backlog-plan, context, clear, effort, credits, and usage
-  const skillsToRemove = ['start', 'start-all', 'update-memory', 'backlog-add', 'backlog-start', 'backlog-plan', 'context', 'clear', 'effort', 'credits', 'usage'];
+  // 3. Remove skills: start, start-all, notebooklm, update-memory, backlog-start, backlog-plan, context, clear, effort, credits, and usage
+  const skillsToRemove = ['start', 'start-all', 'notebooklm', 'update-memory', 'backlog-add', 'backlog-start', 'backlog-plan', 'context', 'clear', 'effort', 'credits', 'usage'];
   for (const s of skillsToRemove) {
     try {
       await fs.rm(path.join(targetDir, '.agents/skills', s), { recursive: true, force: true });
@@ -501,9 +513,11 @@ async function uninstallMemory(targetDir, opts, detected) {
     'negative-constraints.md',
     'brick-governance.md',
     'docs-living-specs.md',
+    'testing-paradigm.md',
     'memory-architecture.md',
     'memory-integrations.md',
     'memory-sprint-context.md',
+    'memory-notebooklm.md',
     'memory-context.md',
     'memory-context-2.md',
     'memory-context-3.md'
@@ -560,7 +574,8 @@ async function uninstallMemory(targetDir, opts, detected) {
       await fs.rm(path.join(targetDir, 'scripts/lint-memory.mjs'), { force: true });
       await fs.rm(path.join(targetDir, 'scripts/sync-memory-context.mjs'), { force: true });
       await fs.rm(path.join(targetDir, 'scripts/sync-living-docs.mjs'), { force: true });
-      console.log('  ✓ Removed scripts/lint-memory.mjs, scripts/sync-memory-context.mjs, and scripts/sync-living-docs.mjs');
+      await fs.rm(path.join(targetDir, 'scripts/notebooklm-advisor.mjs'), { force: true });
+      console.log('  ✓ Removed scripts/lint-memory.mjs, scripts/sync-memory-context.mjs, scripts/sync-living-docs.mjs, and scripts/notebooklm-advisor.mjs');
       const remainingScripts = await fs.readdir(path.join(targetDir, 'scripts'));
       if (remainingScripts.length === 0) {
         await fs.rm(path.join(targetDir, 'scripts'), { recursive: true, force: true });
@@ -722,7 +737,7 @@ async function installSyncAndHooks(targetDir, detected, hookOpts = {}) {
     // If targetDir is a linked worktree of antigravity-memory-bank containing templates/scripts/, keep parity mirrors aligned
     const wtTemplatesDir = path.join(targetDir, 'templates/scripts');
     if (fsSync.existsSync(wtTemplatesDir)) {
-      for (const mirrorName of ['backlog.mjs', 'sync-memory-context.mjs', 'sync-living-docs.mjs']) {
+      for (const mirrorName of ['backlog.mjs', 'sync-memory-context.mjs', 'sync-living-docs.mjs', 'notebooklm-advisor.mjs']) {
         const mSrc = path.join(pkgRoot, 'templates/scripts', mirrorName);
         const mDest = path.join(wtTemplatesDir, mirrorName);
         if (fsSync.existsSync(mSrc) && path.resolve(mSrc) !== path.resolve(mDest)) {
@@ -771,6 +786,13 @@ async function installSyncAndHooks(targetDir, detected, hookOpts = {}) {
   await fs.copyFile(docsRuleSrc, docsRuleDest);
   console.log('  ✓ Installed .agents/rules/docs-living-specs.md (canonical living docs progressive disclosure rule)');
 
+  const testingRuleSrc = path.join(pkgRoot, 'templates/rules/testing-paradigm.md.tpl');
+  const testingRuleDest = path.join(targetDir, '.agents/rules/testing-paradigm.md');
+  if (fsSync.existsSync(testingRuleSrc)) {
+    await fs.copyFile(testingRuleSrc, testingRuleDest);
+    console.log('  ✓ Installed .agents/rules/testing-paradigm.md (behavioral & warm N->N+1 testing paradigm rule)');
+  }
+
   const livingDocsScriptSrc = path.join(pkgRoot, 'templates/scripts/sync-living-docs.mjs');
   const livingDocsScriptDest = path.join(targetDir, 'scripts/sync-living-docs.mjs');
   if (path.resolve(livingDocsScriptSrc) !== path.resolve(livingDocsScriptDest) && !detected.isSelfRepo) {
@@ -780,6 +802,17 @@ async function installSyncAndHooks(targetDir, detected, hookOpts = {}) {
     console.log('  ✓ Installed scripts/sync-living-docs.mjs (canonical living docs synthesizer)');
   } else {
     console.log('  ↷ Preserved upstream scripts/sync-living-docs.mjs (self-repository guard)');
+  }
+
+  const nlmAdvisorSrc = path.join(pkgRoot, 'templates/scripts/notebooklm-advisor.mjs');
+  const nlmAdvisorDest = path.join(targetDir, 'scripts/notebooklm-advisor.mjs');
+  if (path.resolve(nlmAdvisorSrc) !== path.resolve(nlmAdvisorDest) && !detected.isSelfRepo) {
+    await fs.mkdir(path.dirname(nlmAdvisorDest), { recursive: true });
+    await fs.copyFile(nlmAdvisorSrc, nlmAdvisorDest);
+    await fs.chmod(nlmAdvisorDest, 0o755);
+    console.log('  ✓ Installed scripts/notebooklm-advisor.mjs (NotebookLM S1-S5 strategy & proactive suggestion engine)');
+  } else {
+    console.log('  ↷ Preserved upstream scripts/notebooklm-advisor.mjs (self-repository guard)');
   }
 
   // 5. Install docs/backlog.json if not present
@@ -798,7 +831,7 @@ async function installSyncAndHooks(targetDir, detected, hookOpts = {}) {
   }
 
   // 6. Install .agents/skills/ (and global ~/.gemini/config/skills/ if present) for backlog & credit/context controls
-  const allManagedSkills = ['start', 'start-all', 'backlog-add', 'backlog-start', 'backlog-plan', 'context', 'clear', 'effort', 'credits', 'usage'];
+  const allManagedSkills = ['start', 'start-all', 'notebooklm', 'backlog-add', 'backlog-start', 'backlog-plan', 'context', 'clear', 'effort', 'credits', 'usage'];
   const globalSkillsRoot = path.join(process.env.HOME || process.env.USERPROFILE || '', '.gemini', 'config', 'skills');
   const hasGlobalConfig = fsSync.existsSync(path.join(process.env.HOME || process.env.USERPROFILE || '', '.gemini', 'config'));
   for (const skName of allManagedSkills) {
@@ -847,7 +880,10 @@ async function installSyncAndHooks(targetDir, detected, hookOpts = {}) {
       'memory:effort': 'node scripts/lint-memory.mjs --effort',
       'memory:clear': 'node scripts/lint-memory.mjs --clear',
       'docs:sync': 'node scripts/sync-living-docs.mjs',
-      'docs:lint': 'node scripts/sync-living-docs.mjs --lint'
+      'docs:lint': 'node scripts/sync-living-docs.mjs --lint',
+      'notebooklm': 'node scripts/notebooklm-advisor.mjs',
+      'notebooklm:suggest': 'node scripts/notebooklm-advisor.mjs suggest',
+      'notebooklm:status': 'node scripts/notebooklm-advisor.mjs status'
     };
     for (const [k, v] of Object.entries(creditScripts)) {
       if (!pkg.scripts[k]) {
@@ -1104,6 +1140,7 @@ async function initMemory(targetDir, opts, detected) {
 
     await copySkill('start');
     await copySkill('start-all');
+    await copySkill('notebooklm');
     await copySkill('update-memory');
     await copySkill('backlog-start');
     await copySkill('backlog-plan');
@@ -1125,6 +1162,7 @@ async function initMemory(targetDir, opts, detected) {
 
     await copySkill('start');
     await copySkill('start-all');
+    await copySkill('notebooklm');
     await copySkill('update-memory');
     await copySkill('backlog-start');
     await copySkill('backlog-plan');
@@ -1574,12 +1612,15 @@ const TRICKLE_UP_FILE_MAP = [
   { downstream: 'scripts/sync-memory-context.mjs', upstreamTargets: ['scripts/sync-memory-context.mjs', 'templates/scripts/sync-memory-context.mjs'] },
   { downstream: 'scripts/lint-memory.mjs', upstreamTargets: ['scripts/lint-memory.mjs'] },
   { downstream: 'scripts/sync-living-docs.mjs', upstreamTargets: ['scripts/sync-living-docs.mjs', 'templates/scripts/sync-living-docs.mjs'] },
+  { downstream: 'scripts/notebooklm-advisor.mjs', upstreamTargets: ['scripts/notebooklm-advisor.mjs', 'templates/scripts/notebooklm-advisor.mjs'] },
   { downstream: '.agents/skills/start/SKILL.md', upstreamTargets: ['skills/start/SKILL.md', '.agents/skills/start/SKILL.md'] },
+  { downstream: '.agents/skills/notebooklm/SKILL.md', upstreamTargets: ['skills/notebooklm/SKILL.md', '.agents/skills/notebooklm/SKILL.md'] },
   { downstream: '.agents/skills/backlog-add/SKILL.md', upstreamTargets: ['skills/backlog-add/SKILL.md', '.agents/skills/backlog-add/SKILL.md'] },
   { downstream: '.agents/skills/backlog-plan/SKILL.md', upstreamTargets: ['skills/backlog-plan/SKILL.md', '.agents/skills/backlog-plan/SKILL.md'] },
   { downstream: '.agents/skills/backlog-start/SKILL.md', upstreamTargets: ['skills/backlog-start/SKILL.md', '.agents/skills/backlog-start/SKILL.md'] },
   { downstream: '.agents/rules/brick-governance.md', upstreamTargets: ['.agents/rules/brick-governance.md', 'templates/rules/brick-governance.md.tpl'] },
-  { downstream: '.agents/rules/docs-living-specs.md', upstreamTargets: ['.agents/rules/docs-living-specs.md', 'templates/rules/docs-living-specs.md.tpl'] }
+  { downstream: '.agents/rules/docs-living-specs.md', upstreamTargets: ['.agents/rules/docs-living-specs.md', 'templates/rules/docs-living-specs.md.tpl'] },
+  { downstream: '.agents/rules/testing-paradigm.md', upstreamTargets: ['.agents/rules/testing-paradigm.md', 'templates/rules/testing-paradigm.md.tpl'] }
 ];
 
 function resolveDownstreamFixAuthor(projectDir, relFile, explicitAuthor = null) {
@@ -1908,6 +1949,7 @@ async function runFleetCommand(opts) {
       let doneCount = 0;
       let topTicket = '—';
       let gitState = 'local';
+      let nlmSuggestions = 0;
 
       if (opts.fleetAction === 'upgrade') {
         const isSelfMain = inst.isMain && path.resolve(inst.path) === path.resolve(pkgRoot);
@@ -1996,6 +2038,10 @@ async function runFleetCommand(opts) {
         }
 
         statusLabel = startErrors === 0 ? '🟢 Ready (0KB Δ)' : `⚠️ Partial (${startErrors})`;
+        try {
+          const nlmRep = scanWorkspaceNotebookOpportunities(inst.path);
+          nlmSuggestions = nlmRep.counts.total;
+        } catch {}
       }
 
       reportRows.push({
@@ -2009,7 +2055,8 @@ async function runFleetCommand(opts) {
         readyCount,
         todoCount,
         doneCount,
-        topTicket
+        topTicket,
+        nlmSuggestions
       });
     }
   }
@@ -2022,6 +2069,7 @@ async function runFleetCommand(opts) {
     const totalReady = reportRows.reduce((s, r) => s + r.readyCount, 0);
     const totalTodo = reportRows.reduce((s, r) => s + r.todoCount, 0);
     const totalDone = reportRows.reduce((s, r) => s + r.doneCount, 0);
+    const totalNlm = reportRows.reduce((s, r) => s + (r.nlmSuggestions || 0), 0);
 
     console.log(`🌐 Global Fleet /start-all Bootstrap Matrix (${reportRows.length} Installations: ${mainCount} Main + ${wtCount} Linked Worktrees)`);
     console.log('='.repeat(136));
@@ -2031,12 +2079,13 @@ async function runFleetCommand(opts) {
     console.log('-'.repeat(136));
     for (const row of reportRows) {
       const counts = `${row.wipCount}/${row.readyCount}/${row.todoCount}/${row.doneCount}`;
+      const nlmBadge = row.nlmSuggestions > 0 ? ` [📚${row.nlmSuggestions}]` : '';
       console.log(
-        `  ${row.role.padEnd(12)} | ${row.project.slice(0, 24).padEnd(24)} | ${row.branch.slice(0, 18).padEnd(18)} | ${row.gitState.slice(0, 16).padEnd(16)} | ${counts.padEnd(17)} | ${row.status.padEnd(16)} | ${row.topTicket}`
+        `  ${row.role.padEnd(12)} | ${row.project.slice(0, 24).padEnd(24)} | ${row.branch.slice(0, 18).padEnd(18)} | ${row.gitState.slice(0, 16).padEnd(16)} | ${counts.padEnd(17)} | ${row.status.padEnd(16)} | ${row.topTicket}${nlmBadge}`
       );
     }
     console.log('='.repeat(136));
-    console.log(`📊 Fleet Totals: ${totalWip} IN PROGRESS · ${totalReady} READY · ${totalTodo} TO DO · ${totalDone} DONE`);
+    console.log(`📊 Fleet Totals: ${totalWip} IN PROGRESS · ${totalReady} READY · ${totalTodo} TO DO · ${totalDone} DONE${totalNlm > 0 ? ` · 📚 ${totalNlm} NotebookLM suggestion(s) (read-only)` : ''}`);
     console.log('🛡️  Non-Intrusive Guarantee (FEAT-156): 0 project files moved, archived, or overwritten; 100% of brain transcript history preserved on disk (0.0 KB active delta).\n');
     return reportRows;
   }
@@ -2078,6 +2127,12 @@ async function main() {
 
   if (opts.command === 'fleet') {
     await runFleetCommand(opts);
+  } else if (opts.command === 'notebooklm') {
+    const advisorScript = path.join(pkgRoot, 'scripts', 'notebooklm-advisor.mjs');
+    execFileSync(process.execPath, [advisorScript, ...(opts.notebooklmArgs || [])], {
+      cwd: targetDir,
+      stdio: 'inherit'
+    });
   } else if (opts.command === 'trickle-up') {
     const effectiveMainRoot = opts.mainRoot || pkgRoot;
     if (opts.acceptTicketId) {

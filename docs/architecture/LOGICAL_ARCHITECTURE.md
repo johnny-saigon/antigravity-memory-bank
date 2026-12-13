@@ -34,9 +34,6 @@ flowchart LR
 <!-- ag-section:logical-features:start -->
 | Feature ID | Capability / Title | Status | Target Components |
 | :--- | :--- | :--- | :--- |
-| **`FEAT-147`** | Consistent Child Ticket Creation & Naming (FEAT-xxx-ACT-1) for Planned Parent Tickets | 🟢 DONE | — |
-| **`FEAT-148`** | Native Antigravity Memory Bank MCP App Plugin (SEP-1865) & 5-Tab Control Plane | 🟢 DONE | `scripts/lint-memory.mjs`, `scripts/sync-memory-context.mjs`, `bricks/user-profile/platforms/ios/headless/NativeSocialOAuthCoordinator.swift` |
-| **`FEAT-148-ACT-1`** | 1. [FEAT-148-ACT-1] Plugin Bundle, Build Pipeline & MCP Server Core | 🟢 DONE | — |
 | **`FEAT-148-ACT-2`** | 2. [FEAT-148-ACT-2] Native Kanban Tab, app.sendMessage() & Context Pills | 🟢 DONE | `scripts/sync-memory-context.mjs`, `lib/context-scraper.mjs`, `bricks/user-profile/platforms/ios/headless/NativeSocialOAuthCoordinator.swift` |
 | **`FEAT-148-ACT-3`** | 3. [FEAT-148-ACT-3] Memory & Rules, Credits/Usage, Fleet Worktrees & Bricks Tabs | 🟢 DONE | `scripts/lint-memory.mjs`, `scripts/sync-memory-context.mjs`, `bricks/user-profile/brick.json` |
 | **`FEAT-148-ACT-4`** | 4. [FEAT-148-ACT-4] CLI Plugin Installer, Template Sync & E2E Verification | 🟢 DONE | `scripts/sync-living-docs.mjs`, `scripts/sync-memory-context.mjs`, `bricks/user-profile/adapters/templates/theme.adapter.template.ts` |
@@ -54,6 +51,9 @@ flowchart LR
 | **`FEAT-155`** | Fix 94% runaway CPU burn in backlog.mjs serve caused by uncached full-disk transcript.jsonl scanning and git subprocesses on every 1.5s GET /api/backlog poll | 🟢 DONE | `scripts/backlog.mjs`, `templates/scripts/backlog.mjs`, `tests/cli-e2e.test.mjs` |
 | **`FEAT-156`** | Enforce immutable non-intrusiveness rule: upgrade, fleet upgrade, and background sync hooks must never move, archive, overwrite, or scaffold project repository files | 🟢 DONE | `scripts/sync-living-docs.mjs`, `scripts/sync-memory-context.mjs`, `bricks/user-profile/platforms/web/themed-ui/UserProfileSettingsView.tsx` |
 | **`FEAT-157`** | Global /start-all skill and CLI fleet start across the entire Memory Bank fleet | 🟢 DONE | `bin/cli.mjs`, `skills/start-all/SKILL.md`, `.agents/skills/start-all/SKILL.md` |
+| **`FEAT-158`** | Update AGY Credits CheatSheet, model advisor, Kanban selectors, and skills for live 19-variant AGY roster (retire Flash 3.8, Argon, GPT-OSS 120B, Orchestrator Argon) | 🟢 DONE | `docs/CREDITS_CHEATSHEET.md`, `templates/docs/CREDITS_CHEATSHEET.md`, `scripts/lint-memory.mjs` |
+| **`FEAT-159`** | Fix GitHub Actions Memory Bank CI failures: ignore ephemeral git-ignored backlog.html links in docs/INDEX.md lint and serialize/rebase CI auto-sync pushes | 🟢 DONE | `scripts/lint-memory.mjs`, `scripts/sync-living-docs.mjs`, `templates/scripts/sync-living-docs.mjs` |
+| **`FEAT-160`** | Selectable NotebookLM + Antigravity Automation Strategies & Proactive Notebook/Source Suggestion Engine | 🟢 DONE | `lib/notebooklm-advisor.mjs`, `scripts/notebooklm-advisor.mjs`, `templates/scripts/notebooklm-advisor.mjs` |
 <!-- ag-section:logical-features:end -->
 
 ---

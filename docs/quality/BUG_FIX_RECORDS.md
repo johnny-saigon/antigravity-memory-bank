@@ -29,10 +29,10 @@
 | **`BUG-155`** | Fix auto-proceed hook promoting all sibling READY tickets in multi-ticket plans when a subset is already IN PROGRESS — When implementation_plan.md plans multiple tickets (e.g. FEAT-119..126 in SaigonSystems) and the user runs /backlog-start on a subset (FEAT- | DONE | `scripts/sync-memory-context.mjs, scripts/backlog.mjs` |
 | **`FEAT-155`** | Fix 94% runaway CPU burn in backlog.mjs serve caused by uncached full-disk transcript.jsonl scanning and git subprocesses on every 1.5s GET /api/backlog poll — GET /api/backlog (polled every 1.5s by backlog.html) synchronously called findTargetBrainDirs() TWICE per request (inside loadBacklog->selfH | DONE | `scripts/backlog.mjs, templates/scripts/backlog.mjs, tests/cli-e2e.test.mjs` |
 | **`FEAT-156`** | Enforce immutable non-intrusiveness rule: upgrade, fleet upgrade, and background sync hooks must never move, archive, overwrite, or scaffold project repository files — Recorded in backlog.json | DONE | `scripts/sync-living-docs.mjs, scripts/sync-memory-context.mjs, bricks/user-profile/platforms/web/themed-ui/UserProfileSettingsView.tsx` |
-| **`COMMIT-9136d75`** | fix(cli): enforce immutable project repository non-intrusiveness rule (FEAT-156) — Git fix commit `9136d75` | DONE | `git history` |
-| **`COMMIT-698f220`** | fix(backlog): eliminate 94% CPU burn in bridge serve via bounded transcript sampling, mtime caches, and visibility-aware polling (FEAT-155) — Git fix commit `698f220` | DONE | `git history` |
-| **`COMMIT-ea21d7a`** | fix(backlog): preserve completed plan IDs in activePlanTaskIds and block quiet auto-proceed after subset completion or in multi-ticket plans (BUG-155) — Git fix commit `ea21d7a` | DONE | `git history` |
-| **`COMMIT-9b3a411`** | fix(sync): trickle-up SaigonSystems fixes — guard partial multi-ticket auto-proceed (BUG-155) and verify NotebookLM MCP auth — Git fix commit `9b3a411` | DONE | `git history` |
+| **`FEAT-159`** | Fix GitHub Actions Memory Bank CI failures: ignore ephemeral git-ignored backlog.html links in docs/INDEX.md lint and serialize/rebase CI auto-sync pushes — Recorded in backlog.json | DONE | `scripts/lint-memory.mjs, scripts/sync-living-docs.mjs, templates/scripts/sync-living-docs.mjs, templates/github/workflows/memory-bank-sync.yml.tpl, .github/workflows/memory-bank-sync.yml, tests/cli-e2e.test.mjs` |
+| **`COMMIT-399bd30`** | fix(lint): preserve custom non-template project AGENTS.md per FEAT-156 — Git fix commit `399bd30` | DONE | `git history` |
+| **`COMMIT-13cd826`** | fix(ci): ignore git-ignored backlog.html links in docs/INDEX.md lint and serialize/rebase CI auto-sync pushes (FEAT-159) — Git fix commit `13cd826` | DONE | `git history` |
+| **`COMMIT-d7395e6`** | fix(fleet): restore canonical lint-memory.mjs, guard trickle-up against stripped stubs, and sync self-worktree parity — Git fix commit `d7395e6` | DONE | `git history` |
 <!-- ag-section:bug-records:end -->
 
 ---

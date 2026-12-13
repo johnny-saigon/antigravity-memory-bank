@@ -1,6 +1,6 @@
 {
   "version": "1.0.0",
-  "lastUpdated": "2026-12-03T09:56:36.647Z",
+  "lastUpdated": "2026-12-13T13:14:13.893Z",
   "project": "antigravity-memory-bank",
   "tasks": [
     {
@@ -3968,6 +3968,83 @@
         }
       ],
       "completedAt": "2026-12-03T09:56:36.645Z"
+    },
+    {
+      "id": "FEAT-160",
+      "type": "feature",
+      "title": "Selectable NotebookLM + Antigravity Automation Strategies & Proactive Notebook/Source Suggestion Engine",
+      "status": "done",
+      "priority": "high",
+      "components": [
+        "lib/notebooklm-advisor.mjs",
+        "scripts/notebooklm-advisor.mjs",
+        "templates/scripts/notebooklm-advisor.mjs",
+        "scripts/backlog.mjs",
+        "templates/scripts/backlog.mjs",
+        "bin/cli.mjs",
+        "skills/notebooklm/SKILL.md",
+        ".agents/skills/notebooklm/SKILL.md",
+        "tests/cli-e2e.test.mjs"
+      ],
+      "attachments": [],
+      "description": "Selectable NotebookLM Automation Strategies, Smart Notebook/Source Suggestion Engine & Fleet Deployment",
+      "spec": "Selectable NotebookLM Automation Strategies, Smart Notebook/Source Suggestion Engine & Fleet Deployment",
+      "acceptanceCriteria": [
+        "Implement and verify Selectable NotebookLM Automation Strategies, Smart Notebook/Source Suggestion Engine & Fleet Deployment across lib/brick-engine.mjs",
+        "Pass deterministic lint, typecheck, and automated test verification (npm test)"
+      ],
+      "planningStartedAt": "2026-12-13T12:58:27.039Z",
+      "stateHistory": [
+        {
+          "status": "ready",
+          "activity": "planning",
+          "at": "2026-12-13T12:58:27.039Z"
+        },
+        {
+          "status": "ready",
+          "activity": "awaiting_approval",
+          "at": "2026-12-13T13:05:32.105Z"
+        },
+        {
+          "status": "in_progress",
+          "activity": "coding",
+          "at": "2026-12-13T13:08:24.868Z"
+        },
+        {
+          "status": "done",
+          "activity": null,
+          "at": "2026-12-13T13:13:45.711Z"
+        }
+      ],
+      "annotations": {
+        "annotatedAt": "2026-12-13T13:05:32.106Z",
+        "complexityTier": "tier3_two_stage_plan",
+        "recommendedPlanModel": "Gemini 4 Argon (High) / Gemini 4 Carbon (High)",
+        "recommendedCodeModel": "Gemini 4 Neon (Medium) / Claude Sonnet 5.5 (Medium)",
+        "estimatedSavings": "55%–80% via Two-Stage Split Routing (Plan -> READY -> Code)"
+      },
+      "actionItems": [
+        {
+          "id": "FEAT-160-ACT-1",
+          "text": "Implement and verify Selectable NotebookLM Automation Strategies, Smart Notebook/Source Suggestion Engine & Fleet Deployment across lib/brick-engine.mjs",
+          "owner": "antigravity",
+          "done": true
+        },
+        {
+          "id": "FEAT-160-ACT-2",
+          "text": "Pass deterministic lint, typecheck, and automated test verification (npm test)",
+          "owner": "antigravity",
+          "done": true
+        }
+      ],
+      "branch": "main",
+      "worktree": "antigravity-memory-bank",
+      "activeBranches": [
+        "main"
+      ],
+      "plannedAt": "2026-12-13T13:05:32.105Z",
+      "startedAt": "2026-12-13T13:08:24.868Z",
+      "completedAt": "2026-12-13T13:13:45.711Z"
     }
   ],
   "milestones": [
@@ -4000,8 +4077,20 @@
           "scripts/lint-memory.mjs"
         ],
         "acceptedAt": "2026-11-29T19:12:35.070Z"
+      },
+      {
+        "relFile": "scripts/sync-living-docs.mjs",
+        "project": "DesignEngineering",
+        "author": "jbb-apps",
+        "targets": [
+          "scripts/sync-living-docs.mjs",
+          "templates/scripts/sync-living-docs.mjs"
+        ],
+        "acceptedAt": "2026-12-09T10:02:55.645Z"
       }
     ]
   },
-  "activePlanTaskIds": []
+  "activePlanTaskIds": [
+    "FEAT-160"
+  ]
 }

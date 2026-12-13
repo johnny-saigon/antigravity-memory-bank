@@ -48,7 +48,10 @@
     "memory:effort": "node scripts/lint-memory.mjs --effort",
     "memory:clear": "node scripts/lint-memory.mjs --clear",
     "docs:sync": "node scripts/sync-living-docs.mjs",
-    "docs:lint": "node scripts/sync-living-docs.mjs --lint"
+    "docs:lint": "node scripts/sync-living-docs.mjs --lint",
+    "notebooklm": "node scripts/notebooklm-advisor.mjs",
+    "notebooklm:suggest": "node scripts/notebooklm-advisor.mjs suggest",
+    "notebooklm:status": "node scripts/notebooklm-advisor.mjs status"
   },
   "keywords": [
     "antigravity",

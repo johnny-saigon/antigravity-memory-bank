@@ -57,6 +57,7 @@ Transforms the agent into an autonomous software architect that selects the best
 2. **Targeted Architectural Exploration (`Explore -> Plan`)**:
    - Ingest `AGENTS.md` and `memory-bank/*.md` (`projectbrief.md`, `systemPatterns.md`, `infrastructureInvariants.md`, `integrationsAndCustomizations.md`, `activeContext.md`).
    - Consult the Canonical Living Documentation Hierarchy (`docs/INDEX.md` and `docs/{architecture,design,quality,operations}/`) via `.agents/rules/docs-living-specs.md`.
+   - **NotebookLM Proactive Source & Pre-Plan ADR Gap Check (`S5` & `S3`)**: If `scripts/notebooklm-advisor.mjs` exists, run `node scripts/notebooklm-advisor.mjs suggest --ticket <TICKET_ID>` (read-only, `0` tokens, zero unapproved uploads). Surface any suggested ticket URLs/attachments or heavy specs to the user, and if `S3` is enabled with bound project notebooks in `.agents/notebooklm.json`, run a grounded `notebook_query` gap-analysis check against the bound corpus to catch spec drift and edge cases before finalizing `implementation_plan.md`.
    - Inspect all existing files listed in `ticket.components`, connected callers, shared schemas, and any unpacked UX/UI assets in `docs/attachments/<TICKET_ID>/extracted/`.
 3. **Update `task.md` Live Checklist**:
    - Update `<brainDir>/task.md` (ONLY in `<brainDir>/` via `write_file` — `PostToolUse` hook auto-mirrors to `docs/planning/task.md`) with granular sub-tasks grouped into:
@@ -81,7 +82,7 @@ Draft or refine `<brainDir>/implementation_plan.md` (with `RequestFeedback: true
    - Mark every file with `[NEW]`, `[MODIFY]`, or `[DELETE]` using clickable `[filename](file:///absolute/path)` links, plus targeted interface/schema signatures or diffs.
    - Check against scope creep and verify all required config/manifest files (e.g., `package.json`, `Info.plist`, `.env.example`, schema migrations) are included.
 4. **`## 4. Verification Plan`**:
-   - Concrete, deterministic terminal commands (unit tests, typechecks, linters, build scripts, E2E suites) and live health probes (`curl`) that will be executed automatically during implementation.
+   - Concrete, deterministic terminal commands (executable unit/state-machine tests, warm `N → N+1` sequential lifecycle tests, native toolchain tests such as `swift test`, typechecks, linters, pre-release Simulator/Browser smoke gates like `gate:testflight`, and live health probes `curl`) — **never** relying on `readFileSync().toContain()` source-grep as E2E proof (per `.agents/rules/testing-paradigm.md`).
 
 ---
 

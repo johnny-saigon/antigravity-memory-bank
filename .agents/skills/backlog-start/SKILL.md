@@ -92,12 +92,11 @@ Execute the following phases autonomously:
      - **NEVER mark the ticket as `done` (`npm run backlog done`) if required credentials, API keys, or provider configurations are missing, unpopulated, or placeholder on the server.**
      - The live end-to-end integration flow and provider HTTP requests must be tested and proven working (e.g. live OAuth authorization redirect reaches the provider with a registered client ID without an error page, and callback/API request executes successfully).
      - If provider credentials or third-party portal setup are required, keep the ticket in `in_progress`, record the exact pending action items (`owner: "user"` vs `owner: "antigravity"`) in `docs/backlog.json` via `npm run backlog actions <TICKET_ID> --waiting "<summary>" --add "<action_item>" --owner user`, provide the user with the exact configuration specifications, and wait for working end-to-end verification before marking `done`.
-5. **Mandatory Dual-Test Invariant for Every Bug Fix (`BUG-*`) (Non-Negotiable)**:
-   - For ANY bug ticket (`type: "bug"` or `BUG-*`):
-     - You MUST create or update **both**:
-       1. A **Non-Regression Unit/Component Test** specifically asserting the fixed function, state transition, or UI behavior so the exact regression can never recur silently.
-       2. An **End-to-End (E2E) Test** integrating the fix into the live API / full-stack / browser / mobile E2E suite.
-     - Record the root cause, fix, Non-Regression test path, and E2E test path in `docs/BUG_FIX_RECORDS.md` (if present) or `docs/backlog.json` before marking the ticket `done`.
+5. **Mandatory Behavioral Dual-Test & Warm `N → N+1` Invariant for Every Bug Fix (`BUG-*`) (Non-Negotiable)**:
+   - Follow `.agents/rules/testing-paradigm.md`:
+     - **Zero "Grep-as-E2E"**: `fs.readFileSync().toContain()` checks on source files are strictly *Prebuild Static Config Guards* and NEVER satisfy unit, non-regression, or E2E coverage.
+     - **Red-First + Warm `N → N+1` Stateful Proof**: Create or update **both** (1) an executable **Unit/Controller Non-Regression Test** reproducing the failure before the fix and verifying back-to-back warm operations (`Op 1 → Op 2` without wiping session state mid-flow), and (2) a real **End-to-End (E2E) Test** (compiled native toolchain `swift test`, iOS Simulator `gate:testflight` / Maestro, or live API/browser E2E).
+     - Record the root cause, fix, Non-Regression test path, and E2E test path in `docs/quality/BUG_FIX_RECORDS.md` (or `docs/backlog.json`) before marking the ticket `done`.
 6. **Mandatory Root Viewport & Compiled Bundle Proof for UI Layout Changes (Non-Negotiable)**:
    - For ANY UI layout, alignment, overflow, or visual layout-shift change:
      - **Inspect the root rendering context** (`html`/`body` viewport, scroll container, and stacking context) rather than inner container approximations.
