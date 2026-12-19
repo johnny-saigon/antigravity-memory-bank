@@ -80,6 +80,8 @@ npm run backlog unpack FEAT-101
 
 `unpack` extracts `.zip`, `.tar.gz`, and `.tgz` bundles into `docs/attachments/<TICKET_ID>/extracted/` and categorizes design tokens (`tokens.json`, `DESIGN.md`, Tailwind configs), HTML/TSX markup, and reference screenshots so `/backlog-plan` and `/backlog-start` ingest them directly without manual copy-paste.
 
+> **Live Design MCP Servers (Stitch & Figma)**: Instead of exporting `.zip` bundles manually every time, Antigravity can also pull designs and tokens directly via MCP—using your pre-authenticated **`stitch`** MCP server (`jbb@avilo.capital`, `jbb@designengineering.io`, `jbouquet@gmail.com`) or the **Figma** Marketplace plugin (`antigravity-plugins-partners/plugin/figma`, for turning Figma designs into production code and mapping Code Connect components). See **[Section 7 — MCP Servers Installation, Pre-Authorization & Live Examples](#7-mcp-servers-installation-pre-authorization--live-examples)** below for setup details and the full MCP inventory.
+
 ---
 
 ## 4. Canonical 4-Pillar Living Documentation Hierarchy (`docs/INDEX.md`)
