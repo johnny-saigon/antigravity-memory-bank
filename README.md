@@ -7,6 +7,11 @@ A production-tested **Three-Tier Memory Bank** brick, **Decoupled Zero-Token Bac
 
 Eliminates context drift, prevents cross-database contamination, enforces token limits (`< 150 lines` per document and `< 24 KB` expanded rule cap), correlates **Antigravity Planning Mode (`task.md`, `implementation_plan.md`, `walkthrough.md`)** 1-to-1 with your local backlog (`docs/backlog.json`), and enables continuous session cycling without manual restarts.
 
+> **📘 Start Here — [Comprehensive 3-Part User Guide](docs/USER_GUIDE.md)**:
+> 1. **[Part 1: Installation & Use with AGY Projects](docs/user-guide/01-installation-and-setup.md)** (`init`, `upgrade`, `fleet`, worktrees, 3-Tier rules, `FEAT-156` non-intrusiveness)
+> 2. **[Part 2: Project Management Infrastructure](docs/user-guide/02-project-management-infrastructure.md)** (`0`-token backlog, port `4199` Kanban, 4-Pillar Living Docs, Behavioral Testing & Hexagonal Bricks)
+> 3. **[Part 3: AI Workflows, Brain Compression & NotebookLM](docs/user-guide/03-ai-workflows-and-notebooklm.md)** (`/start` & `/start-all` watermark compression, `/backlog-plan`, 19-model Two-Stage Split Routing & selectable NotebookLM `S1–S5`)
+
 ---
 
 ## 🏛️ The Three-Tier Memory & Correlated Planning Architecture

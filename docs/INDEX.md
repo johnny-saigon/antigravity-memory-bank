@@ -27,6 +27,7 @@ This index tracks the real-time status of all living specifications across **Arc
 
 ## 🛠️ 2. Operational & Workflow Guides
 
+- **Comprehensive 3-Part User Guide**: [`USER_GUIDE.md`](USER_GUIDE.md) ([Part 1: Installation & AGY Setup](user-guide/01-installation-and-setup.md) · [Part 2: Project Management Infrastructure](user-guide/02-project-management-infrastructure.md) · [Part 3: AI Workflows & NotebookLM](user-guide/03-ai-workflows-and-notebooklm.md))
 - **Local Backlog Store & Board**: [`backlog.json`](backlog.json) · [`BACKLOG.md`](BACKLOG.md) · [`BACKLOG_GUIDE.md`](BACKLOG_GUIDE.md)
 - **3-Artifact Planning Mode**: [`planning/task.md`](planning/task.md) · [`planning/implementation_plan.md`](planning/implementation_plan.md) · [`planning/walkthrough.md`](planning/walkthrough.md) · [`PLANNING_GUIDE.md`](PLANNING_GUIDE.md)
 - **Pluggable UX/UI & Hexagonal Bricks**: [`BRICK_ARCHITECTURE_GUIDE.md`](BRICK_ARCHITECTURE_GUIDE.md)

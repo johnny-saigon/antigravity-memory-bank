@@ -77,7 +77,11 @@ const EXCLUDED_FILES = new Set([
   'docs/CREDITS_CHEATSHEET.md',
   'docs/PLANNING_GUIDE.md',
   'docs/BACKLOG_GUIDE.md',
-  'docs/BRICK_ARCHITECTURE_GUIDE.md'
+  'docs/BRICK_ARCHITECTURE_GUIDE.md',
+  'docs/USER_GUIDE.md',
+  'docs/user-guide/01-installation-and-setup.md',
+  'docs/user-guide/02-project-management-infrastructure.md',
+  'docs/user-guide/03-ai-workflows-and-notebooklm.md'
 ]);
 
 const EXCLUDED_DIRS = new Set([

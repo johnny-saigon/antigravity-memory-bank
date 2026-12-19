@@ -7,7 +7,7 @@
 ## 1. Executive Summary & Sprint Status
 - **Project**: **Antigravity Memory Bank** (Production-tested Three-Tier Memory Bank brick, Zero-Token Backlog Engine, and Antigravity Plugin for autonomous AI pair programming.)
 - **Current Phase**: v1.5 Unified Canonical Living Documentation Hierarchy & Deep Universal Harvester (`FEAT-121`), Hexagonal `user-profile` Brick (`FEAT-120`), & Correlated 3-Artifact Planning Mode (`22/22` backlog tickets `DONE`).
-- **Backlog Completion**: **83 / 83** tickets verified `DONE` (0 in progress, 0 queued).
+- **Backlog Completion**: **84 / 84** tickets verified `DONE` (0 in progress, 0 queued).
 
 ## 2. Recent Architectural Accomplishments
 - **feat(docs): unify `FEAT-121` Canonical Living Documentation Hierarchy & Deep Universal Harvester (`docs/design/DESIGN.md`, `scripts/sync-living-docs.mjs`, `templates/scripts/sync-living-docs.mjs`, `.agents/rules/docs-living-specs.md`, `README.md`) and roll out `upgrade` across `SnapCal`, `BinaryDay`, `RemoveBackGround`, and `wiro` (`10/10` canonical docs active, custom/nested docs classified & archived with repo-wide link rewriting, `10/10` ingestion checklist passed)**
@@ -17,6 +17,12 @@
 - **feat(organize): implement `FEAT-117` AI-native repository & root reorganization engine (`lib/repo-organizer.mjs`, `npx antigravity-memory-bank organize`)**
 
 ## 3. Completed & Verified Backlog Tickets (`DONE`)
+### ✅ [FEAT-161]: Comprehensive 3-Part Memory Bank User Guide (AGY Setup, Project Management Infrastructure & AI/NotebookLM Workflows) *(Verified 2026-12-19)*
+- **Summary**: Comprehensive 3-Part Memory Bank User Guide (AGY Setup, Project Management Infrastructure & AI/NotebookLM Workflows)
+- **Verified Components**: [lint-memory.mjs](file:///Users/jbb/Documents/antigravity-memory-bank/scripts/lint-memory.mjs), [sync-memory-context.mjs](file:///Users/jbb/Documents/antigravity-memory-bank/scripts/sync-memory-context.mjs), [UserProfileViewModel.swift](file:///Users/jbb/Documents/antigravity-memory-bank/bricks/user-profile/platforms/ios/headless/UserProfileViewModel.swift), [useUserProfile.ts](file:///Users/jbb/Documents/antigravity-memory-bank/bricks/user-profile/platforms/web/headless/useUserProfile.ts)
+- **Verified Criterion**: ✓ Implement and verify Comprehensive 3-Part Memory Bank User Guide (AGY Setup, Project Management Infrastructure & AI/NotebookLM Workflows) across scripts/lint-memory.mjs, scripts/sync-memory-context.mjs, bricks/user-profile/platforms/ios/headless/UserProfileViewModel.swift, bricks/user-profile/platforms/web/headless/useUserProfile.ts
+- **Verified Criterion**: ✓ Pass deterministic lint, typecheck, and automated test verification (npm test)
+
 ### ✅ [FEAT-160]: Selectable NotebookLM + Antigravity Automation Strategies & Proactive Notebook/Source Suggestion Engine *(Verified 2026-12-13)*
 - **Summary**: Selectable NotebookLM Automation Strategies, Smart Notebook/Source Suggestion Engine & Fleet Deployment
 - **Verified Components**: [notebooklm-advisor.mjs](file:///Users/jbb/Documents/antigravity-memory-bank/lib/notebooklm-advisor.mjs), [notebooklm-advisor.mjs](file:///Users/jbb/Documents/antigravity-memory-bank/scripts/notebooklm-advisor.mjs), [notebooklm-advisor.mjs](file:///Users/jbb/Documents/antigravity-memory-bank/templates/scripts/notebooklm-advisor.mjs), [backlog.mjs](file:///Users/jbb/Documents/antigravity-memory-bank/scripts/backlog.mjs), [backlog.mjs](file:///Users/jbb/Documents/antigravity-memory-bank/templates/scripts/backlog.mjs), [cli.mjs](file:///Users/jbb/Documents/antigravity-memory-bank/bin/cli.mjs), [SKILL.md](file:///Users/jbb/Documents/antigravity-memory-bank/skills/notebooklm/SKILL.md), [SKILL.md](file:///Users/jbb/Documents/antigravity-memory-bank/.agents/skills/notebooklm/SKILL.md), [cli-e2e.test.mjs](file:///Users/jbb/Documents/antigravity-memory-bank/tests/cli-e2e.test.mjs)
@@ -485,7 +491,7 @@
 | :--- | :--- | :--- |
 | **Memory Bank Line Budget (`< 150 lines`)** | `npm run lint:memory` | ✅ Verified (`0` violations) |
 | **10-Point Baseline Ingestion Checklist** | `npx antigravity-memory-bank upgrade` | ✅ `10/10` Passed |
-| **3-Artifact Planning Correlation** | `docs/planning/{task,implementation_plan,walkthrough}.md` | ✅ Synchronized (83/83 Done) |
+| **3-Artifact Planning Correlation** | `docs/planning/{task,implementation_plan,walkthrough}.md` | ✅ Synchronized (84/84 Done) |
 | **Automated Verification Command** | `npm run lint:memory` | ✅ Configured & Active |
 | **Automated Verification Command** | `npm test` | ✅ Configured & Active |
 | **Automated Verification Command** | `npm run test:e2e` | ✅ Configured & Active |

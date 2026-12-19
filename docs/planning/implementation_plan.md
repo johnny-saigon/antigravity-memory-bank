@@ -1,147 +1,113 @@
-# Implementation Plan — `[FEAT-160]` Selectable NotebookLM × Antigravity Strategies & Proactive Suggestion Engine
+# Implementation Plan — `[FEAT-161]` Comprehensive 3-Part Memory Bank User Guide
 
-## 1. Goal Description & Research Synthesis
+## 1. Goal Description
+Over 60+ sprints (`FEAT-101` → `FEAT-160`), **Antigravity Memory Bank** has evolved into a full-stack agentic engineering operating system combining a **4-Tier Progressive-Disclosure Memory Hierarchy**, a **Zero-Token Decoupled Project Management & Living-Docs Infrastructure**, and **Credit-Frugal AI + NotebookLM (`S1–S5`) Workflows**. Currently, documentation is spread across a large `861`-line `README.md` and four specialized feature reference files (`BACKLOG_GUIDE.md`, `PLANNING_GUIDE.md`, `CREDITS_CHEATSHEET.md`, `BRICK_ARCHITECTURE_GUIDE.md`).
 
-### 1.1 Analysis of Mihailo Zoin's Framework + Extended 2026 NotebookLM × Antigravity Research
-Combining **Google NotebookLM** (strictly source-grounded Gemini knowledge engine, `0` web hallucination, 50+ sources per notebook) with **Google Antigravity** (autonomous coding & execution agent) over the **Model Context Protocol (`notebooklm-mcp` + `nlm v0.16.9` CLI)** solves the single biggest bottleneck in agentic software engineering: **The Context Wall**.
-
-When large specifications (`DESIGN_SYSTEM.md`, `PROMPT_PLAYBOOK.md`, 200-page API PDFs, compliance docs, or research dossiers) are read directly into an active coding thread, every subsequent tool turn re-serializes `15k–60k` raw tokens (burning `120k–400k+` cumulative tokens per ticket and diluting model attention). Offloading heavy reference corpora into project-bound NotebookLM notebooks turns our **3-Tier Memory Bank** into a **4-Tier Zero-Bloat Knowledge Architecture**:
+`[FEAT-161]` creates a cohesive, human-first **User Guide** organized into a **Master Index (`docs/USER_GUIDE.md`)** and **three dedicated topic chapters (`docs/user-guide/01..03.md`)** mapped 1-to-1 to your three pillars:
 
 ```mermaid
-flowchart TD
-  T1["Tier 1: Global Policies (~/.gemini/GEMINI.md · < 50 lines)"] --> T2["Tier 2: Progressive Disclosure Rules (.agents/rules/*.md · trigger: model_decision)"]
-  T2 --> T3["Tier 3: Lean Workspace Memory (AGENTS.md < 50L + memory-bank/*.md < 150L)"]
-  T3 --> T4["NEW Tier 4: Grounded Deep Corpus (NotebookLM MCP + nlm v0.16.9)\nHeavy Specs (>150L), PDFs, Playbooks, URLs, Substack, Drive & Research"]
-  S5["Strategy 5 Engine (scripts/notebooklm-advisor.mjs)\n5 Read-Only Detectors + SHA-256 Staleness Registry"] -. "Proactive Suggestions\n(/start, /backlog-plan, CLI)" .-> T4
+flowchart LR
+  UG["📘 docs/USER_GUIDE.md\nMaster Index, Quick-Start & Decision Map"] --> C1["1️⃣ 01-installation-and-setup.md\nAGY Project Setup, 3-Tier Memory,\nWorktrees, Fleet & Non-Intrusiveness"]
+  UG --> C2["2️⃣ 02-project-management-infrastructure.md\n0-Token Backlog, Port 4199 Kanban,\n4-Pillar Living Docs, Testing Gates & Bricks"]
+  UG --> C3["3️⃣ 03-ai-workflows-and-notebooklm.md\n/start Brain Compression, /backlog-plan,\n19-Model Split Routing & NotebookLM S1–S5"]
 ```
-
-### 1.2 The 5 Selectable Strategies (Mapped to Installed `notebooklm` MCP & `nlm v0.16.9` Primitives)
-
-| ID | Strategy (Mihailo Zoin + Extended AGY Research) | Host MCP / `nlm` Primitives Used | How Memory Bank Operationalizes It |
-| :---: | :--- | :--- | :--- |
-| **`S1`** | **Autonomous Deep Research & Dynamic Sourcing** | `research_start(mode="fast"\|"deep")` → `research_status` → `research_import`, `notebook_create`, `alias(set)` | From any `TO DO` / `READY` ticket or topic prompt, autonomously discovers `10–40` web/Drive sources, imports them into a dedicated `<project>-research-<ticket>` notebook, binds an alias, and distills constraints. |
-| **`S2`** | **Zero-Bloat Institutional Knowledge & SOP Codification** | `source_add(file\|text\|url\|drive)`, `notebook_query`, `.agents/rules/memory-notebooklm.md` (`trigger: model_decision`) | Keeps root `AGENTS.md` `< 50` lines and `memory-bank/*.md` `< 150` lines while heavy playbooks (`DESIGN_SYSTEM.md`, `PROMPT_PLAYBOOK.md`, PDFs, OpenAPI specs) reside in NotebookLM. Auto-generates a `model_decision` rule teaching AGY *which* notebook alias to query on demand (`~94%` Turn-1 token reduction). |
-| **`S3`** | **Pre-Plan Decision, ADR Drift & Gap-Analysis Protocol** | `notebook_query`, `cross_notebook_query(tags=...)` hooked into `/backlog-plan` | Before locking `implementation_plan.md` in `/backlog-plan`, cross-examines the proposed plan against the project's bound NotebookLM corpus (and cross-fleet `--tags "fleet,<domain>"`) to catch specification drift, missing edge cases, and security/API mismatches *before* `Proceed`. |
-| **`S4`** | **Programmatic Multi-Format Studio Artifact Factory** | `studio_create(report\|mind_map\|slide_deck\|audio\|video\|data_table\|quiz)`, `report(Interactive)`, `download_artifact` | Converts bound notebooks or completed sprint `walkthrough.md` milestones into Executive Briefing Docs, Architecture Mind Maps, Slide Decks, or Deep-Dive Audio/Video Overviews (strictly gated by `confirm=true`). |
-| **`S5`**<br>*(Accent)* | **Proactive Notebook & Source Suggestion Engine + Living Pipelines** | Local zero-token SHA-256 scanner (`scripts/notebooklm-advisor.mjs`) + `source_add`, `nlm source stale/sync`, `pipeline(create\|run)`, `tag(add)` | Continuously audits local repo docs, attachments, ticket URLs, and SHA-256 content hashes **read-only (`0` AI tokens)** during `/start`, `/backlog-plan`, and CLI `notebooklm suggest`, recommending exact Notebook creations, source ingestions, and stale-source refreshes **without ever uploading without user confirmation**. |
-
-### 1.3 Extended AGY × NotebookLM Architectural Insights Incorporated
-- **Context-Wall Token Economics (`~94%` Turn-1 Reduction)**: Reading a `40 KB` `DESIGN_SYSTEM.md` + `30 KB` API spec directly into an Antigravity coding thread injects `~17,500` tokens that get re-billed across an 8-turn implementation (`~140,000` cumulative input tokens). Querying a project-bound NotebookLM alias via `notebook_query` returns a `~600–1,000`-token citation-grounded synthesis (`< 8,000` cumulative tokens across 8 turns) with `0` hallucination outside the uploaded corpus.
-- **Cross-Fleet Federated Knowledge (`nlm tag` + `cross_notebook_query`)**: Auto-tagging project notebooks with `fleet,<project-slug>,<role>` lets any repo query shared institutional patterns across the entire fleet (e.g., `cross_notebook_query(tags="fleet,architecture")`) without duplicating sources.
-- **SHA-256 Local-to-Cloud Drift Prevention**: Because `nlm source sync` natively tracks Google Drive revisions while local Markdown/PDF uploads (`sourceType: "file"`) are point-in-time snapshots, storing local SHA-256 hashes in `.agents/notebooklm.json` closes the freshness gap—flagging edited local specs during `/start` before an agent queries stale knowledge.
 
 ---
 
 ## 2. User Review Required
 
 > [!IMPORTANT]
-> - **Zero Unapproved Uploads / External Mutations**: Per your selection, **Strategy 5 (`S5`) is strictly suggest-first**. `/start`, `/start-all`, `/backlog-plan`, and `npx antigravity-memory-bank notebooklm suggest` perform **100% local, zero-token read-only analysis** (`< 80ms`) and surface ranked suggestions with estimated token savings. Notebooks are created and sources are uploaded **only** when you explicitly approve (`npm run notebooklm apply`, `/notebooklm sync`, or confirming via `ask_question`).
-> - **100% Compliant with Immutable Project Repository Non-Intrusiveness Rule (`FEAT-156`)**:
->   - All per-project NotebookLM state lives exclusively inside `.agents/notebooklm.json` and `.agents/rules/memory-notebooklm.md`.
->   - Heavy project files (`DESIGN_SYSTEM.md`, `PROMPT_PLAYBOOK.md`, `docs/*.pdf`, etc.) remain **in place byte-for-byte** — they are never moved, archived, or modified.
-> - **Multi-Account Google Profile Safety**: `.agents/notebooklm.json` supports an optional `preferredProfile` (defaulting to the active `nlm` profile, e.g., `designengineering`) so work/client repos never accidentally push sources to a personal Google account.
+> - **Modular Master + 3-Chapter Layout (Confirmed)**:
+>   - `docs/USER_GUIDE.md` serves as the scannable master handbook index (with a 60-second Quick-Start, Command & Slash-Command Cheat Matrix, and symptom-based troubleshooting router) linking directly into the 3 deep-dive chapters under `docs/user-guide/`.
+> - **Fresh-`init` Packaging & `FEAT-156` Non-Intrusiveness Guarantee (Confirmed)**:
+>   - All 4 files are mirrored into `templates/docs/` (`23/23` byte-parity pairs verified by `lint-memory.mjs`) and installed automatically on **fresh `npx antigravity-memory-bank init`** projects.
+>   - During `upgrade` or `fleet upgrade`, `bin/cli.mjs` checks `!isUpgrade || fsSync.existsSync(gDest)` so **existing fleet repositories never have `docs/USER_GUIDE.md` or `docs/user-guide/*` scaffolded uninvited** (`FEAT-156`).
+>   - `scripts/sync-living-docs.mjs` will link `USER_GUIDE.md` inside `docs/INDEX.md` **only when `docs/USER_GUIDE.md` exists on disk**, guaranteeing `0` broken links in existing upgraded repositories' CI (`lint-memory.mjs`).
 
 ---
 
 ## 3. Proposed Changes
 
-### 3.1 Per-Project Configuration & SHA-256 Freshness Schema (`.agents/notebooklm.json`)
-Created/managed non-intrusively inside `.agents/notebooklm.json`:
-```json
-{
-  "version": "1.0.0",
-  "project": "antigravity-memory-bank",
-  "preferredProfile": "designengineering",
-  "enabledStrategies": ["S1", "S2", "S3", "S4", "S5"],
-  "notebooks": [
-    {
-      "alias": "agy-memory-bank-arch",
-      "notebookId": "<uuid>",
-      "title": "antigravity-memory-bank — Architecture & Specs",
-      "role": "architecture",
-      "tags": ["fleet", "antigravity-memory-bank", "architecture"]
-    }
-  ],
-  "ingestedSources": {
-    "docs/PLANNING_GUIDE.md": {
-      "notebookAlias": "agy-memory-bank-arch",
-      "sourceId": "<uuid>",
-      "sourceType": "file",
-      "sha256": "<64-hex>",
-      "bytes": 15964,
-      "ingestedAt": "2026-12-13T14:00:00.000Z"
-    }
-  },
-  "dismissedSuggestions": []
-}
-```
+### 3.1 Master Entrypoint & Navigation Hub (`[FEAT-161]`)
+- **[NEW]** [docs/USER_GUIDE.md](file:///Users/jbb/Documents/antigravity-memory-bank/docs/USER_GUIDE.md) & **[NEW]** [templates/docs/USER_GUIDE.md](file:///Users/jbb/Documents/antigravity-memory-bank/templates/docs/USER_GUIDE.md)
+  - **Contents**:
+    1. **Executive Overview & 4-Tier Architecture Diagram**: How Tier 1 (`~/.gemini/GEMINI.md`), Tier 2 (`.agents/rules/*.md`), Tier 3 (`AGENTS.md` + `memory-bank/*.md`), Tier 4 (`NotebookLM` grounded corpus), and `docs/backlog.json` fit together.
+    2. **60-Second Daily Developer Loop**: Capture (`0` tokens) → `/start` → `/backlog-plan` (Stage A) → Model Switch Down → `/backlog-start` (Stage B) → `/start` reset.
+    3. **Chapter Directory** linking to Parts 1, 2, and 3 + cross-links to deep-reference cheat sheets.
+    4. **Unified CLI & Slash-Command Quick Reference Table** (every `npm run ...`, `npx antigravity-memory-bank ...`, and `/...` slash command in one place).
 
-### 3.2 Strategy 5 Proactive Suggestion & Execution Engine (`[FEAT-160]`)
-- **[NEW]** [scripts/notebooklm-advisor.mjs](file:///Users/jbb/Documents/antigravity-memory-bank/scripts/notebooklm-advisor.mjs) & **[NEW]** [templates/scripts/notebooklm-advisor.mjs](file:///Users/jbb/Documents/antigravity-memory-bank/templates/scripts/notebooklm-advisor.mjs)
-  - Pure Node.js ES Module (`0` npm dependencies) implementing:
-    1. **5-Detector Proactive Scanner (`scanWorkspaceNotebookOpportunities(rootDir, opts)`)**:
-       - **Detector 1 (`heavy_markdown_spec`)**: Finds root & `docs/**` `.md`/`.txt`/`.yaml`/`.json` specs exceeding `150` lines or `12 KB` (excluding `node_modules`, `dist`, `memory-bank/*.md` `<150L`, `docs/backlog.json`, `docs/backlog.html`, `package-lock.json`) and computes exact **Turn-1 Token Savings** (`Math.round(bytes / 4)` tokens saved per turn when offloaded to `S2` NotebookLM RAG).
-       - **Detector 2 (`binary_media_asset`)**: Finds unindexed `.pdf`, `.docx`, `.pptx`, `.csv`, `.epub`, and architecture diagrams in `docs/` and `docs/attachments/<TICKET_ID>/` matching `notebooklm` MCP's 43 supported file extensions.
-       - **Detector 3 (`backlog_external_urls`)**: Scans open (`todo`, `ready`, `in_progress`) tickets in `docs/backlog.json` for external documentation URLs, Substack posts, YouTube videos, and Google Drive links (`drive.google.com` / `docs.google.com`) not yet in `ingestedSources`.
-       - **Detector 4 (`stale_ingested_source`)**: Recomputes SHA-256 for every local file in `ingestedSources`; when a tracked file has been edited since `ingestedAt`, emits a high-priority **`🔄 Stale Source Refresh`** suggestion so NotebookLM never answers from outdated specs.
-       - **Detector 5 (`notebook_cluster_Bootstrap`)**: Recommends creating domain-clustered project notebooks (`<slug>-architecture` for specs/ADRs, `<slug>-design` for UX/brand/playbooks, or `<slug>-research-<ticketId>` for `S1` deep research) with standard fleet tags (`fleet,<slug>,<role>`) when no matching notebook is bound yet.
-    2. **CLI Subcommands (`node scripts/notebooklm-advisor.mjs <cmd>`)**:
-       - `status` / `--compact`: Fast `< 80ms` one-screen or 3-line summary for `/start` and `/start-all` (only prints when `S5` is enabled and actionable suggestions exist).
-       - `suggest [--ticket <ID>] [--json]`: Detailed ranked report grouping **Suggested Notebooks to Create**, **Suggested New Sources to Ingest**, and **Stale Sources to Re-Sync**, with token-savings ROI and exact `nlm` / MCP payloads.
-       - `enable <S1..S5>` / `disable <S1..S5>`: Toggles active strategies per project in `.agents/notebooklm.json`.
-       - `bind <alias> <notebookId> [--role <architecture|design|research>] [--title "<title>"]`: Binds an existing NotebookLM notebook and refreshes `.agents/rules/memory-notebooklm.md`.
-       - `dismiss <key>`: Permanently mutes a suggestion path/URL in `dismissedSuggestions`.
-       - `apply [--id <SUGGESTION_ID>] [--all]`: Confirmation-gated executor that invokes `~/.local/bin/nlm` (`notebook create`, `alias set`, `tag add`, `source add`) when available (or outputs exact `call_mcp_tool("notebooklm", ...)` JSON batch steps for the Antigravity agent), records SHA-256 hashes in `.agents/notebooklm.json`, and regenerates `.agents/rules/memory-notebooklm.md`.
-       - `pipelines --install`: Writes 3 reusable `nlm` YAML pipeline templates (`agy-project-corpus.yaml`, `agy-ticket-research.yaml`, `agy-sprint-briefing.yaml`) into `~/.notebooklm-mcp-cli/pipelines/` if `nlm` is installed.
+### 3.2 Topic 1 — Installation & Use of the Memory Bank with AGY Projects (`[FEAT-161]`)
+- **[NEW]** [docs/user-guide/01-installation-and-setup.md](file:///Users/jbb/Documents/antigravity-memory-bank/docs/user-guide/01-installation-and-setup.md) & **[NEW]** [templates/docs/user-guide/01-installation-and-setup.md](file:///Users/jbb/Documents/antigravity-memory-bank/templates/docs/user-guide/01-installation-and-setup.md)
+  - **Contents**:
+    1. **Prerequisites & One-Time Antigravity Setup**: Node `>= 18`, disabling the Google One / Antigravity **Overage Toggle**, and global Tier 1 `~/.gemini/GEMINI.md` (`< 50` lines).
+    2. **Bootstrapping a New or Existing AGY Project (`init`)**: Interactive vs. headless (`-y --commit`), `--no-organize`, plugin mode (`--as-plugin`), and the **10-Point Baseline Ingestion Checklist**.
+    3. **Generated Anatomy & The 3 Native AGY Discovery Traps Solved**:
+       - Root `AGENTS.md` (`< 50` lines, `0` `@[...]` inline expansions — defeating the *Token Bloat Trap*).
+       - `.agents/rules/*.md` with snake_case `trigger: model_decision` + `.agents/rules.json` (defeating the *Broken Frontmatter* and *Silent Discard* traps).
+       - `memory-bank/*.md` (`< 150` lines per file, **Passive Observer Invariant**).
+    4. **Zero-Manual-Step Auto-Sync & Pre-Authenticated Integrations**: How `.agents/hooks.json` (`SessionStart`, `PostToolUse`, `Stop`), `.git/hooks/post-commit`, and `memory-bank/integrationsAndCustomizations.md` (`✅ AUTHENTICATED` MCPs, host tokens & masked `.env*` keys) eliminate repetitive credential prompts.
+    5. **Upgrading, Linked Git Worktrees & Multi-Repo Fleet Operations**:
+       - Single-project `upgrade`, worktree auto-propagation (`listRepoWorktrees`), and `fleet status | upgrade | start`.
+       - **Immutable Project Repository Non-Intrusiveness Rule (`FEAT-156`)**: Exact guarantees on what `upgrade` and `fleet upgrade` never touch (custom `AGENTS.md`, `DESIGN_SYSTEM.md`, root files, `docs/archive/`, Git staging index).
+    6. **Safe Backup & Clean Deinstallation (`export` & `uninstall`)**: Consolidated Markdown + `.tar.gz` archiving into `memory-backups/` before clean removal.
 
-### 3.3 Progressive Disclosure Rule & `/notebooklm` Skill (`[FEAT-160]`)
-- **[NEW]** [skills/notebooklm/SKILL.md](file:///Users/jbb/Documents/antigravity-memory-bank/skills/notebooklm/SKILL.md) & **[NEW]** [.agents/skills/notebooklm/SKILL.md](file:///Users/jbb/Documents/antigravity-memory-bank/.agents/skills/notebooklm/SKILL.md)
-  - Full interactive skill (`/notebooklm [suggest|sync|research|gap-check|studio|config]`) guiding Antigravity to:
-    1. Run `node scripts/notebooklm-advisor.mjs suggest` and present selectable Notebook/Source recommendations via `ask_question` before calling `notebook_create` / `source_add`.
-    2. Execute **`S1` Deep Research** (`research_start` → `research_status` → `research_import`), **`S2` Zero-Bloat Querying** (`notebook_query`), **`S3` Pre-Plan ADR Gap Analysis** (`notebook_query` / `cross_notebook_query`), and **`S4` Studio Artifact Generation** (`studio_create` with user `confirm=true`).
-- **Auto-Generated Progressive Disclosure Rule (`.agents/rules/memory-notebooklm.md`)**:
-  - Generated automatically whenever `.agents/notebooklm.json` has `>= 1` bound notebook and `S2` is enabled:
-    - Uses valid `trigger: model_decision` frontmatter (`description: "Apply whenever needing deep specification details, brand/design playbooks, external API contracts, research sources, or ADR history indexed in this project's bound NotebookLM notebooks."`) listing the bound Notebook aliases, tags, and ingested source titles so Antigravity calls `notebook_query` instead of loading massive raw files into context!
+### 3.3 Topic 2 — Project Management Infrastructure Guide (`[FEAT-161]`)
+- **[NEW]** [docs/user-guide/02-project-management-infrastructure.md](file:///Users/jbb/Documents/antigravity-memory-bank/docs/user-guide/02-project-management-infrastructure.md) & **[NEW]** [templates/docs/user-guide/02-project-management-infrastructure.md](file:///Users/jbb/Documents/antigravity-memory-bank/templates/docs/user-guide/02-project-management-infrastructure.md)
+  - **Contents**:
+    1. **Zero-Token Decoupled Backlog (`docs/backlog.json` & `npm run backlog`)**:
+       - Why offline task capture saves `15k–35k` tokens per idea; CLI commands (`list`, `add`, `split`, `children`, `actions`, `advise`, `status`, `start`, `done`, `render`, `serve`) and `/backlog-add`.
+       - **Strict Kanban Lifecycle (`TO DO` → `READY` → `IN PROGRESS` → `DONE`)**: Planning locks (`🔒`), `stage-plan`, `awaiting_approval`, `proceed`, Action Items (`waitingOn`: `user` vs. `antigravity`), and residual child tickets (`FEAT-101a`, `FEAT-101b` via `done --residual "A|B"`).
+    2. **Interactive Review Pane Kanban (`docs/backlog.html` & Port `4199` Sync Server)**:
+       - Drag-and-drop columns, click-to-add TO DO modal, detail drawers, **`📐 Plan`** & **`💻 Code`** model-selector modals dispatching directly into Antigravity's ConversationService, `🔓 Unlock` escape hatch, and zero-CPU (`0.0%`) visibility-aware polling (`FEAT-155`).
+    3. **UX/UI `.zip` Attachments & Design-Token Ingestion (`attach` & `unpack`)**: Attaching Stitch/Figma `.zip` archives, PDFs, or mockups into `docs/attachments/<ID>/extracted/`.
+    4. **Canonical 4-Pillar Living Documentation Hierarchy (`docs/INDEX.md`)**:
+       - Architecture (`LOGICAL`, `TECHNICAL`, `SECURITY_AND_COMPLIANCE`), Design (`DESIGN`, `UX_BRIEF`, `BRAND_BOOK`), Quality (`TEST_PLAN_AND_SUITES`, `BUG_FIX_RECORDS`), and Operations (`MIGRATION_AND_RELEASE_LOG`) + `npm run docs:sync` / `docs:lint` and optional `organize`.
+    5. **Behavioral Testing Infrastructure & Non-Negotiable Quality Gates (`.agents/rules/testing-paradigm.md`)**:
+       - **Zero "Grep-as-E2E"** (`lint-memory.mjs` `QA-782` detector), Red-First unit/state-machine non-regression tests, **Warm `N → N+1` sequential lifecycle tests**, real native toolchains (`swift test` / `cargo test` / `node --test`), live OAuth/third-party E2E closure guards, and Root Viewport (`html`/`body`) + compiled bundle proof for UI layout fixes.
+    6. **Shared Hexagonal Bricks, Trickle-Up Harvesting & GitHub Actions CI**:
+       - `npx antigravity-memory-bank brick list|install|upgrade|doctor` (3-tier Headless / Token-Themed / Slot-Overridable UI).
+       - Upstream `trickle-up` fix harvesting (`80%` size guard, owner auto-accept vs. external `TO DO` review ticket) and concurrency-serialized `.github/workflows/memory-bank-sync.yml` (`FEAT-159`).
 
-### 3.4 Integration into `/start`, `/backlog-plan`, CLI & Linter (`[FEAT-160]`)
-- **[MODIFY]** [skills/start/SKILL.md](file:///Users/jbb/Documents/antigravity-memory-bank/skills/start/SKILL.md) & [.agents/skills/start/SKILL.md](file:///Users/jbb/Documents/antigravity-memory-bank/.agents/skills/start/SKILL.md)
-  - Append `&& node scripts/notebooklm-advisor.mjs --compact` to Step 0 pre-flight so `/start` surfaces a concise, 0-token `📚 NotebookLM Suggestions` callout whenever unindexed heavy specs or stale sources are detected (never uploading automatically).
-- **[MODIFY]** [skills/backlog-plan/SKILL.md](file:///Users/jbb/Documents/antigravity-memory-bank/skills/backlog-plan/SKILL.md) & [.agents/skills/backlog-plan/SKILL.md](file:///Users/jbb/Documents/antigravity-memory-bank/.agents/skills/backlog-plan/SKILL.md)
-  - In Phase 1, run `node scripts/notebooklm-advisor.mjs --ticket <TICKET_ID>`:
-    - If **`S5`** detects unindexed ticket URLs/attachments or heavy related specs, include a 1-click option to ingest them into NotebookLM.
-    - If **`S3`** is enabled and the project has a bound notebook, run a grounded `notebook_query` gap-analysis check against the bound notebook to catch spec drift and edge cases before finalizing `implementation_plan.md`.
+### 3.4 Topic 3 — AI Workflows, Brain Compression & NotebookLM Proactivity (`[FEAT-161]`)
+- **[NEW]** [docs/user-guide/03-ai-workflows-and-notebooklm.md](file:///Users/jbb/Documents/antigravity-memory-bank/docs/user-guide/03-ai-workflows-and-notebooklm.md) & **[NEW]** [templates/docs/user-guide/03-ai-workflows-and-notebooklm.md](file:///Users/jbb/Documents/antigravity-memory-bank/templates/docs/user-guide/03-ai-workflows-and-notebooklm.md)
+  - **Contents**:
+    1. **Session Bootstrapping & Non-Destructive Brain Compression (`/start`, `/start-all`, `/clear`, `/compact`)**:
+       - How `/start` runs `sync-memory-context.mjs`, `backlog.mjs render`, `lint-memory.mjs --clear` (advancing `compaction_watermark.json` to `0.0 KB` active delta while preserving `100%` of `transcript.jsonl` on disk), and compact `S5` NotebookLM checks.
+       - Global multi-repo `/start-all` (`fleet start`) matrix and when to trigger Antigravity's chat `/compact` (`> 25k` Caution / `> 75k` Credit Bleed zones).
+    2. **Correlated 3-Artifact Planning & Frugal Execution (`/backlog-plan` → `/backlog-start` → `/update-memory`)**:
+       - How `task.md`, `implementation_plan.md` (4-section anatomy), and `walkthrough.md` stay synced between `<brainDir>/` and `docs/planning/`.
+       - **The Blue `Proceed` Button Invariant** (`0` workspace file edits during `/plan`), the **`≤ 8` Tool-Turn Budget** (1-turn batch read, 1–2 turn batch edit, 1–2 turn chained verify), and 2-phase `/update-memory` continuous cycling.
+    3. **AGY 19-Variant Model Roster, Two-Stage Split Routing & Effort Controls (`/effort`, `/context`, `/credits`, `/usage`)**:
+       - Complete decision matrix across **Google Quota Pool** (`Gemini 4 Hydrogen`, `Neon`, `Carbon`), **External Quota Pool** (`Claude Sonnet 5.5`, `Claude Opus 5.5`), and **Google Orchestrators** (`Orchestrator Neon / Carbon`).
+       - How **Two-Stage Split Model Routing** (Stage A `/backlog-plan` on `Carbon High` / `Opus 5.5` → switch down to `Neon Medium` / `Sonnet 5.5` for Stage B `/backlog-start`) saves `55%–80%` credits, plus pairing `/effort [low|medium|high|xhigh]` with the model picker's thinking depth.
+    4. **NotebookLM × Antigravity Grounded Knowledge & Proactive Suggestion Engine (`FEAT-160` · `S1–S5`)**:
+       - Breaking the **Context Wall** (`~94%` Turn-1 reference token savings via Tier 4 NotebookLM RAG).
+       - Deep-dive playbook for all 5 selectable strategies in `.agents/notebooklm.json`: **`S1`** Autonomous Deep Research, **`S2`** Zero-Bloat Institutional Knowledge & `.agents/rules/memory-notebooklm.md` (`trigger: model_decision`), **`S3`** Pre-Plan ADR Drift & Cross-Fleet Gap Analysis (`--tags "fleet,architecture"`), **`S4`** Confirm-Gated Studio Artifact Factory, and **`S5`** Proactive 5-Detector Zero-Token Suggestion Engine + SHA-256 Stale-Source Tracking (`/notebooklm`, `npm run notebooklm:suggest`, `bind`, `record-source`, `enable`/`disable`, `dismiss`, `apply`, `pipelines --install`).
+
+### 3.5 CLI Packaging, Entrypoint Links, Parity Linter & E2E Test (`[FEAT-161]`)
 - **[MODIFY]** [bin/cli.mjs](file:///Users/jbb/Documents/antigravity-memory-bank/bin/cli.mjs)
-  - Add top-level CLI command `npx antigravity-memory-bank notebooklm [status|suggest|enable|disable|bind|dismiss|apply|pipelines]` delegating to `scripts/notebooklm-advisor.mjs`.
-  - Update `installSyncAndHooks()`, `initMemory()`, `uninstallMemory()`, and `TRICKLE_UP_FILE_MAP` to install/upgrade/remove `scripts/notebooklm-advisor.mjs`, `.agents/skills/notebooklm/SKILL.md`, `~/.gemini/config/skills/notebooklm/SKILL.md`, and `package.json` scripts (`"notebooklm"`, `"notebooklm:suggest"`, `"notebooklm:status"`).
-  - In `fleet start` (`runFleetCommand`), include a compact NotebookLM suggestion counter per repo if `.agents/notebooklm.json` or heavy unindexed docs exist.
-- **[MODIFY]** [AGENTS.md](file:///Users/jbb/Documents/antigravity-memory-bank/AGENTS.md), [templates/AGENTS.md.tpl](file:///Users/jbb/Documents/antigravity-memory-bank/templates/AGENTS.md.tpl), [scripts/lint-memory.mjs](file:///Users/jbb/Documents/antigravity-memory-bank/scripts/lint-memory.mjs), & [package.json](file:///Users/jbb/Documents/antigravity-memory-bank/package.json)
-  - Add `[/notebooklm](.agents/skills/notebooklm/SKILL.md)` to the `Skills:` line in `AGENTS.md` / `AGENTS.md.tpl` (`32/50` lines preserved).
-  - Register `['scripts/notebooklm-advisor.mjs', 'templates/scripts/notebooklm-advisor.mjs']` and `['skills/notebooklm/SKILL.md', '.agents/skills/notebooklm/SKILL.md']` in `scripts/lint-memory.mjs` (`19/19` template parity pairs).
-
-### 3.5 Unit & E2E Non-Regression Suite (`[FEAT-160]`)
+  - Add `USER_GUIDE.md` and `user-guide/01..03.md` to `guideDocs` in `installSyncAndHooks()` (guarded by `!isUpgrade || fsSync.existsSync(gDest)` so fresh `init` receives them while `upgrade` / `fleet upgrade` leaves existing repos untouched) and to `candidatePaths` in `exportMemory()`.
+- **[MODIFY]** [scripts/sync-living-docs.mjs](file:///Users/jbb/Documents/antigravity-memory-bank/scripts/sync-living-docs.mjs), [templates/scripts/sync-living-docs.mjs](file:///Users/jbb/Documents/antigravity-memory-bank/templates/scripts/sync-living-docs.mjs), [docs/INDEX.md](file:///Users/jbb/Documents/antigravity-memory-bank/docs/INDEX.md), [README.md](file:///Users/jbb/Documents/antigravity-memory-bank/README.md), & [AGENTS.md](file:///Users/jbb/Documents/antigravity-memory-bank/AGENTS.md)
+  - Add prominent `[📘 Comprehensive 3-Part User Guide](docs/USER_GUIDE.md)` banner at the top of `README.md` and link in upstream `AGENTS.md` (`32/50` lines preserved).
+  - Conditionally render the `USER_GUIDE.md` + 3-chapter bullet under `## 🛠️ 2. Operational & Workflow Guides` in `docs/INDEX.md` whenever `docs/USER_GUIDE.md` exists on disk.
+- **[MODIFY]** [scripts/notebooklm-advisor.mjs](file:///Users/jbb/Documents/antigravity-memory-bank/scripts/notebooklm-advisor.mjs) & [templates/scripts/notebooklm-advisor.mjs](file:///Users/jbb/Documents/antigravity-memory-bank/templates/scripts/notebooklm-advisor.mjs)
+  - Exclude built-in Memory Bank guide files (`docs/USER_GUIDE.md`, `docs/user-guide/*`) from `heavy_markdown_spec` suggestions in downstream consumer repos so fresh `init` apps only see suggestions for their own domain specs.
+- **[MODIFY]** [scripts/lint-memory.mjs](file:///Users/jbb/Documents/antigravity-memory-bank/scripts/lint-memory.mjs) & [templates/scripts/lint-memory.mjs](file:///Users/jbb/Documents/antigravity-memory-bank/templates/scripts/lint-memory.mjs)
+  - Add the 5 parity pairs (`templates/scripts/lint-memory.mjs` + `docs/USER_GUIDE.md` + `docs/user-guide/01..03.md` → `24/24` byte-identical template parity pairs) and validate relative markdown links inside `docs/USER_GUIDE.md` & `docs/user-guide/*.md` when present.
 - **[MODIFY]** [tests/cli-e2e.test.mjs](file:///Users/jbb/Documents/antigravity-memory-bank/tests/cli-e2e.test.mjs)
-  - Add test `3u. FEAT-160: selectable NotebookLM strategies (S1-S5), 5-detector proactive suggestion engine, SHA-256 stale-source tracking, model_decision rule generation, and zero unapproved uploads`:
-    1. Seed a temporary repo with a heavy `220`-line `DESIGN_SYSTEM.md`, a PDF attachment `docs/attachments/FEAT-101/api-spec.pdf`, and an open backlog ticket containing an external spec URL + Google Drive doc URL.
-    2. Run `cli.mjs upgrade` and verify `scripts/notebooklm-advisor.mjs` and `.agents/skills/notebooklm/SKILL.md` are installed without moving or altering `DESIGN_SYSTEM.md` (`FEAT-156`).
-    3. Run `cli.mjs notebooklm suggest --json` and assert all detectors fire (`notebook_cluster_bootstrap`, `heavy_markdown_spec` with token-savings estimate, `binary_media_asset`, `backlog_external_urls`) while `0` external uploads occur.
-    4. Test `enable` / `disable` strategy selection (`disable S4`, `enable S1,S2,S3,S5`), `bind` notebook alias (verifying `.agents/rules/memory-notebooklm.md` is generated with valid `trigger: model_decision` frontmatter), SHA-256 staleness detection after modifying `DESIGN_SYSTEM.md` (`stale_ingested_source`), and `dismiss` suppression.
+  - Add test `3v. FEAT-161: 3-part User Guide (USER_GUIDE.md + docs/user-guide/01..03.md) installs on fresh init with 0 broken links and never scaffolds uninvited on upgrade (FEAT-156)`.
 
 ---
 
 ## 4. Verification Plan
 
-1. **Line Budget, Frontmatter & 19-Pair Template Parity Audit**:
+1. **Line Budget, Internal Link Integrity & 24-Pair Template Parity Audit**:
    ```bash
-   node scripts/lint-memory.mjs
+   node scripts/lint-memory.mjs && npm run docs:lint
    ```
-   - Must pass with `0` violations (`AGENTS.md` `< 50` lines, all `memory-bank/*.md` `< 150` lines, valid `trigger: model_decision` frontmatter, and `19/19` byte-identical template parity pairs).
-2. **Full Automated Unit, Contract & E2E Suite**:
+   - Must pass with **`0` violations** (`AGENTS.md` `< 50` lines, all `memory-bank/*.md` `< 150` lines, `24/24` byte-identical template parity pairs, and `0` broken relative links across `docs/INDEX.md`, `docs/USER_GUIDE.md`, and `docs/user-guide/01..03.md`).
+2. **Full Unit, Contract & E2E Test Suite**:
    ```bash
    npm test
    ```
-   - Must pass `33/33` tests (`0` failures), including `3r. FEAT-156` and `3u. FEAT-160`.
-3. **Live Host & Fleet Smoke Verification**:
-   ```bash
-   node bin/cli.mjs notebooklm suggest && node bin/cli.mjs fleet upgrade -y --no-trickle-up
-   ```
-   - Verify live read-only `S5` suggestions on `antigravity-memory-bank` and `BleedingEdgeDesign` (confirming `DESIGN_SYSTEM.md` and `PROMPT_PLAYBOOK.md` are detected as high-ROI `S2`/`S5` NotebookLM candidates while remaining `100%` untouched on disk!).
+   - Must pass **`34/34` tests (`0` failures)**, proving both fresh `init` installation and `FEAT-156` non-intrusive `upgrade` preservation.

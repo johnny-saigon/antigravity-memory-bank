@@ -4,7 +4,7 @@
 > [!NOTE]
 > **Correlated Backlog & Planning Mode**: Automatically synchronized with [`docs/backlog.json`](file:///Users/jbb/Documents/antigravity-memory-bank/docs/backlog.json), [`implementation_plan.md`](file:///Users/jbb/Documents/antigravity-memory-bank/docs/planning/implementation_plan.md), and [`walkthrough.md`](file:///Users/jbb/Documents/antigravity-memory-bank/docs/planning/walkthrough.md).
 > - **Current Phase**: v1.5 Unified Canonical Living Documentation Hierarchy & Deep Universal Harvester (`FEAT-121`), Hexagonal `user-profile` Brick (`FEAT-120`), & Correlated 3-Artifact Planning Mode (`22/22` backlog tickets `DONE`).
-> - **Backlog Progress**: `83/83` tickets completed (`0` in progress, `0` queued).
+> - **Backlog Progress**: `84/84` tickets completed (`0` in progress, `0` queued).
 
 ## 1. Context Discovery & Architectural Baseline
 - [x] Ingest Three-Tier Memory Hierarchy (`~/.gemini/GEMINI.md`, `.agents/rules/infra.md`, `memory-bank/*.md`)
@@ -12,8 +12,8 @@
 - [x] Correlate local operational backlog (`docs/backlog.json`) with 3-Artifact Planning Mode (`task.md`, `implementation_plan.md`, `walkthrough.md`)
 
 ## 2. Active Sprint & Planning Focus (`In Progress`)
-- [/] **[FEAT-160] Selectable NotebookLM + Antigravity Automation Strategies & Proactive Notebook/Source Suggestion Engine** (`HIGH`) — Target: `lib/notebooklm-advisor.mjs`, `scripts/notebooklm-advisor.mjs`, `templates/scripts/notebooklm-advisor.mjs`, `scripts/backlog.mjs`, `templates/scripts/backlog.mjs`, `bin/cli.mjs`, `skills/notebooklm/SKILL.md`, `.agents/skills/notebooklm/SKILL.md`, `tests/cli-e2e.test.mjs`
-  - [x] **(🤖 Antigravity)** Implement and verify Selectable NotebookLM Automation Strategies, Smart Notebook/Source Suggestion Engine & Fleet Deployment across lib/brick-engine.mjs
+- [/] **[FEAT-161] Comprehensive 3-Part Memory Bank User Guide (AGY Setup, Project Management Infrastructure & AI/NotebookLM Workflows)** (`HIGH`) — Target: `scripts/lint-memory.mjs`, `scripts/sync-memory-context.mjs`, `bricks/user-profile/platforms/ios/headless/UserProfileViewModel.swift`, `bricks/user-profile/platforms/web/headless/useUserProfile.ts`
+  - [x] **(🤖 Antigravity)** Implement and verify Comprehensive 3-Part Memory Bank User Guide (AGY Setup, Project Management Infrastructure & AI/NotebookLM Workflows) across scripts/lint-memory.mjs, scripts/sync-memory-context.mjs, bricks/user-profile/platforms/ios/headless/UserProfileViewModel.swift, bricks/user-profile/platforms/web/headless/useUserProfile.ts
   - [x] **(🤖 Antigravity)** Pass deterministic lint, typecheck, and automated test verification (npm test)
 
 ## 3. Queued Backlog & Next Implementation Wave (`To-Do`)
@@ -103,3 +103,4 @@
 - [x] **[FEAT-158]** Update AGY Credits CheatSheet, model advisor, Kanban selectors, and skills for live 19-variant AGY roster (retire Flash 3.8, Argon, GPT-OSS 120B, Orchestrator Argon)
 - [x] **[FEAT-159]** Fix GitHub Actions Memory Bank CI failures: ignore ephemeral git-ignored backlog.html links in docs/INDEX.md lint and serialize/rebase CI auto-sync pushes
 - [x] **[FEAT-160]** Selectable NotebookLM + Antigravity Automation Strategies & Proactive Notebook/Source Suggestion Engine
+- [x] **[FEAT-161]** Comprehensive 3-Part Memory Bank User Guide (AGY Setup, Project Management Infrastructure & AI/NotebookLM Workflows)

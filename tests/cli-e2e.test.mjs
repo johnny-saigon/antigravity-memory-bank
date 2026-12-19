@@ -2401,6 +2401,67 @@ describe('FEAT-111: Zero-Dependency E2E CLI Lifecycle (init, upgrade, sync, expo
     }
   });
 
+  test('3v. FEAT-161: 3-part User Guide (USER_GUIDE.md + docs/user-guide/01..03.md) installs on fresh init with 0 broken links and never scaffolds uninvited on upgrade (FEAT-156)', () => {
+    const initRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'agmb-feat161-init-'));
+    const upgRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'agmb-feat161-upg-'));
+    try {
+      for (const dir of [initRepo, upgRepo]) {
+        execFileSync('git', ['init', '-b', 'main'], { cwd: dir, stdio: 'pipe' });
+        execFileSync('git', ['config', 'user.email', 'ci@test.local'], { cwd: dir, stdio: 'pipe' });
+        execFileSync('git', ['config', 'user.name', 'CI'], { cwd: dir, stdio: 'pipe' });
+        fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: path.basename(dir), version: '1.0.0' }, null, 2));
+      }
+
+      // 1. Fresh init installs docs/USER_GUIDE.md + 3 chapters with 0 broken links and 0 S5 noise
+      execFileSync(process.execPath, [CLI_PATH, 'init', initRepo, '-y', '--no-organize'], { cwd: initRepo, env: testEnv, stdio: 'pipe' });
+      const expectedGuides = [
+        'docs/USER_GUIDE.md',
+        'docs/user-guide/01-installation-and-setup.md',
+        'docs/user-guide/02-project-management-infrastructure.md',
+        'docs/user-guide/03-ai-workflows-and-notebooklm.md'
+      ];
+      for (const rel of expectedGuides) {
+        assert.equal(fs.existsSync(path.join(initRepo, rel)), true, `Fresh init must install ${rel}`);
+      }
+      const lintInitOut = execFileSync(process.execPath, [path.join(initRepo, 'scripts', 'lint-memory.mjs')], {
+        cwd: initRepo,
+        env: testEnv,
+        encoding: 'utf8'
+      });
+      assert.match(lintInitOut, /3-Part User Guide verified: 4\/4 docs present, 0 broken internal links/);
+
+      const nlmSuggest = JSON.parse(
+        execFileSync(process.execPath, [path.join(initRepo, 'scripts', 'notebooklm-advisor.mjs'), 'suggest', '--json'], {
+          cwd: initRepo,
+          env: testEnv,
+          encoding: 'utf8'
+        })
+      );
+      assert.equal(
+        nlmSuggest.suggestions.some((s) => String(s.path || '').includes('USER_GUIDE') || String(s.path || '').includes('user-guide/')),
+        false,
+        'Built-in User Guide templates must not trigger noisy S5 suggestions in downstream repos'
+      );
+
+      // 2. Existing repo without USER_GUIDE.md -> upgrade must NOT scaffold USER_GUIDE.md uninvited (FEAT-156)
+      execFileSync(process.execPath, [CLI_PATH, 'init', upgRepo, '-y', '--no-organize'], { cwd: upgRepo, env: testEnv, stdio: 'pipe' });
+      fs.rmSync(path.join(upgRepo, 'docs', 'USER_GUIDE.md'), { force: true });
+      fs.rmSync(path.join(upgRepo, 'docs', 'user-guide'), { recursive: true, force: true });
+
+      execFileSync(process.execPath, [CLI_PATH, 'upgrade', upgRepo, '-y', '--no-trickle-up'], { cwd: upgRepo, env: testEnv, stdio: 'pipe' });
+      assert.equal(fs.existsSync(path.join(upgRepo, 'docs', 'USER_GUIDE.md')), false, 'FEAT-156: upgrade must NOT scaffold docs/USER_GUIDE.md uninvited');
+      assert.equal(fs.existsSync(path.join(upgRepo, 'docs', 'user-guide')), false, 'FEAT-156: upgrade must NOT scaffold docs/user-guide/ uninvited');
+      execFileSync(process.execPath, [path.join(upgRepo, 'scripts', 'lint-memory.mjs')], {
+        cwd: upgRepo,
+        env: testEnv,
+        stdio: 'pipe'
+      });
+    } finally {
+      fs.rmSync(initRepo, { recursive: true, force: true });
+      fs.rmSync(upgRepo, { recursive: true, force: true });
+    }
+  });
+
   test('4. export & uninstall: archives consolidated memory backup and cleanly removes Memory Bank files', () => {
     const exportOut = execFileSync(process.execPath, [CLI_PATH, 'export', tmpRepo], {
       cwd: tmpRepo,

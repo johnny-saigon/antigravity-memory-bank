@@ -718,6 +718,7 @@ for (const rDirRel of ['.agents/rules', 'templates/rules']) {
 // Template Byte-Parity Audit (FEAT-112): runs when upstream templates/ directory is present
 const parityPairs = [
   ['scripts/backlog.mjs', 'templates/scripts/backlog.mjs'],
+  ['scripts/lint-memory.mjs', 'templates/scripts/lint-memory.mjs'],
   ['scripts/sync-memory-context.mjs', 'templates/scripts/sync-memory-context.mjs'],
   ['scripts/sync-living-docs.mjs', 'templates/scripts/sync-living-docs.mjs'],
   ['scripts/notebooklm-advisor.mjs', 'templates/scripts/notebooklm-advisor.mjs'],
@@ -735,7 +736,11 @@ const parityPairs = [
   ['docs/PLANNING_GUIDE.md', 'templates/docs/PLANNING_GUIDE.md'],
   ['docs/BACKLOG_GUIDE.md', 'templates/docs/BACKLOG_GUIDE.md'],
   ['docs/CREDITS_CHEATSHEET.md', 'templates/docs/CREDITS_CHEATSHEET.md'],
-  ['docs/BRICK_ARCHITECTURE_GUIDE.md', 'templates/docs/BRICK_ARCHITECTURE_GUIDE.md']
+  ['docs/BRICK_ARCHITECTURE_GUIDE.md', 'templates/docs/BRICK_ARCHITECTURE_GUIDE.md'],
+  ['docs/USER_GUIDE.md', 'templates/docs/USER_GUIDE.md'],
+  ['docs/user-guide/01-installation-and-setup.md', 'templates/docs/user-guide/01-installation-and-setup.md'],
+  ['docs/user-guide/02-project-management-infrastructure.md', 'templates/docs/user-guide/02-project-management-infrastructure.md'],
+  ['docs/user-guide/03-ai-workflows-and-notebooklm.md', 'templates/docs/user-guide/03-ai-workflows-and-notebooklm.md']
 ];
 
 let parityChecked = 0;
@@ -800,6 +805,46 @@ if (fsSync.existsSync(docsIndexFull)) {
   }
   if (missingLiving === 0 && brokenLinks === 0) {
     console.log('✅ Canonical Living Docs Hierarchy verified: 10/10 docs present, 0 broken links in docs/INDEX.md');
+  }
+}
+
+// 3-Part User Guide Internal Link Audit (FEAT-161): runs when docs/USER_GUIDE.md is present
+const userGuideFiles = [
+  'docs/USER_GUIDE.md',
+  'docs/user-guide/01-installation-and-setup.md',
+  'docs/user-guide/02-project-management-infrastructure.md',
+  'docs/user-guide/03-ai-workflows-and-notebooklm.md'
+];
+if (fsSync.existsSync(path.resolve(process.cwd(), 'docs/USER_GUIDE.md'))) {
+  let ugChecked = 0;
+  let ugBroken = 0;
+  const ugLinkRe = /\]\(([^)#\s]+)(?:#[^)]*)?\)/g;
+  for (const relUg of userGuideFiles) {
+    const absUg = path.resolve(process.cwd(), relUg);
+    if (!fsSync.existsSync(absUg)) {
+      console.error(`❌ Missing User Guide chapter: ${relUg}`);
+      violations++;
+      ugBroken++;
+      continue;
+    }
+    ugChecked++;
+    const rawUg = (await fs.readFile(absUg, 'utf8'))
+      .replace(/```[\s\S]*?```/g, '')
+      .replace(/`[^`]*`/g, '');
+    let um;
+    while ((um = ugLinkRe.exec(rawUg)) !== null) {
+      const target = um[1];
+      if (/^(https?:|mailto:|file:)/i.test(target)) continue;
+      const resolvedUg = path.resolve(path.dirname(absUg), target);
+      if (!fsSync.existsSync(resolvedUg)) {
+        console.error(`❌ Broken relative link in ${relUg}: '${target}'`);
+        violations++;
+        ugBroken++;
+      }
+    }
+  }
+  if (ugBroken === 0) {
+    console.log(`✅ 3-Part User Guide verified: ${ugChecked}/4 docs present, 0 broken internal links`);
   }
 }
 

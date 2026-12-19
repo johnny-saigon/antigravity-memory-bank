@@ -948,6 +948,19 @@ This board tracks active development tickets, feature backlogs, architecture ini
 
 ---
 
+### FEAT-161: Comprehensive 3-Part Memory Bank User Guide (AGY Setup, Project Management Infrastructure & AI/NotebookLM Workflows)
+- **Status:** Completed (`DONE`)
+- **Priority:** High
+- **Components:** `scripts/lint-memory.mjs`, `scripts/sync-memory-context.mjs`, `bricks/user-profile/platforms/ios/headless/UserProfileViewModel.swift`, `bricks/user-profile/platforms/web/headless/useUserProfile.ts`
+- **Description:** Comprehensive 3-Part Memory Bank User Guide (AGY Setup, Project Management Infrastructure & AI/NotebookLM Workflows)
+- **Technical Specification:**
+  Comprehensive 3-Part Memory Bank User Guide (AGY Setup, Project Management Infrastructure & AI/NotebookLM Workflows)
+- **Acceptance Criteria:**
+  - [x] Implement and verify Comprehensive 3-Part Memory Bank User Guide (AGY Setup, Project Management Infrastructure & AI/NotebookLM Workflows) across scripts/lint-memory.mjs, scripts/sync-memory-context.mjs, bricks/user-profile/platforms/ios/headless/UserProfileViewModel.swift, bricks/user-profile/platforms/web/headless/useUserProfile.ts
+  - [x] Pass deterministic lint, typecheck, and automated test verification (npm test)
+
+---
+
 ## 2. Active Quality Assurance & Release Validation
 
 ### FEAT-111: Automated Zero-Dependency E2E CLI Test Suite (init, upgrade, sync, export, uninstall)

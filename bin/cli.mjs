@@ -371,6 +371,10 @@ async function exportMemory(targetDir, exportDir) {
     'docs/CREDITS_CHEATSHEET.md',
     'docs/PLANNING_GUIDE.md',
     'docs/BRICK_ARCHITECTURE_GUIDE.md',
+    'docs/USER_GUIDE.md',
+    'docs/user-guide/01-installation-and-setup.md',
+    'docs/user-guide/02-project-management-infrastructure.md',
+    'docs/user-guide/03-ai-workflows-and-notebooklm.md',
   ];
 
   for (const rel of candidatePaths) {
@@ -756,7 +760,11 @@ async function installSyncAndHooks(targetDir, detected, hookOpts = {}) {
     { src: 'templates/docs/BACKLOG_GUIDE.md', dest: 'docs/BACKLOG_GUIDE.md', label: 'decoupled backlog guide' },
     { src: 'templates/docs/CREDITS_CHEATSHEET.md', dest: 'docs/CREDITS_CHEATSHEET.md', label: 'Credits CheatSheet — AGY 3-family model & Q/C ROI guide' },
     { src: 'templates/docs/PLANNING_GUIDE.md', dest: 'docs/PLANNING_GUIDE.md', label: '3-artifact planning mode guide' },
-    { src: 'templates/docs/BRICK_ARCHITECTURE_GUIDE.md', dest: 'docs/BRICK_ARCHITECTURE_GUIDE.md', label: '3-tier pluggable UX/UI & brick architecture guide' }
+    { src: 'templates/docs/BRICK_ARCHITECTURE_GUIDE.md', dest: 'docs/BRICK_ARCHITECTURE_GUIDE.md', label: '3-tier pluggable UX/UI & brick architecture guide' },
+    { src: 'templates/docs/USER_GUIDE.md', dest: 'docs/USER_GUIDE.md', label: 'comprehensive 3-part Memory Bank User Guide index' },
+    { src: 'templates/docs/user-guide/01-installation-and-setup.md', dest: 'docs/user-guide/01-installation-and-setup.md', label: 'User Guide Part 1 — AGY installation & setup' },
+    { src: 'templates/docs/user-guide/02-project-management-infrastructure.md', dest: 'docs/user-guide/02-project-management-infrastructure.md', label: 'User Guide Part 2 — project management infrastructure' },
+    { src: 'templates/docs/user-guide/03-ai-workflows-and-notebooklm.md', dest: 'docs/user-guide/03-ai-workflows-and-notebooklm.md', label: 'User Guide Part 3 — AI workflows & NotebookLM S1-S5' }
   ];
   const isSelfWorktree = !detected.isSelfRepo && fsSync.existsSync(path.join(targetDir, 'templates/scripts'));
   for (const gd of guideDocs) {
