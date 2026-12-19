@@ -125,3 +125,46 @@ Defined in `.agents/rules/testing-paradigm.md` and enforced by `scripts/lint-mem
   ```
 - **Trickle-Up Fix Harvesting (`trickle-up`)**: Improvements made to shared Memory Bank scripts inside a downstream repo can trickle back upstream—auto-accepted for repo owner commits (protected by an `80%` minimum size guard against truncated stubs) or held as a `TO DO` review ticket with a `.patch` attachment for external contributors.
 - **GitHub Actions CI (`.github/workflows/memory-bank-sync.yml`)**: Automatically audits line budgets, rule frontmatter, and `docs/INDEX.md` link integrity (ignoring ephemeral git-ignored `backlog.html`), with `concurrency:` serialization and `git pull --rebase --autostash` (`FEAT-159`) so parallel pushes never race.
+
+---
+
+## 7. MCP Servers Installation, Pre-Authorization & Live Examples
+
+**Model Context Protocol (MCP)** servers connect Antigravity directly to your cloud providers, source control, design tools, OAuth portals, and knowledge bases. Rather than configuring credentials per repository, install MCP servers once globally in **`~/.gemini/config/mcp_config.json`** (or via the **Antigravity Plugins Manager**), and let Memory Bank's `init` / `upgrade` / `sync` automatically index them into `memory-bank/integrationsAndCustomizations.md` as `✅ AUTHENTICATED` so agents invoke `call_mcp_tool` without redundantly asking for logins or API keys.
+
+### 7.1 How to Install & Wire an MCP Server into AGY + Memory Bank
+1. **Register the Server in `~/.gemini/config/mcp_config.json`** (or install a Marketplace plugin via `search_marketplace`):
+   - **Local Node / Python Bridge (`stdio`)**: Point `command` and `args` to a local script (e.g. `~/.gemini/antigravity/bin/apple_mcp.cjs` or `~/.gemini/antigravity/bin/ovh_mcp.py`).
+   - **NPM Package (`npx`)**: Run official or partner MCP packages on demand (e.g. `npx @azure/mcp@latest`, `npx @cloudflare/mcp-server-cloudflare`, `npx resend-mcp`).
+   - **Remote OAuth / HTTP MCP (`mcp-remote` or URL)**: Connect hosted MCP endpoints (e.g. `https://stitch.googleapis.com/mcp` or `npx mcp-remote https://mcp.lucid.app/mcp` with cached OAuth2 tokens in `~/.mcp-auth/mcp-remote-v1`).
+2. **Store Credentials Outside Git**: Place tokens in `~/.github_token`, `~/.stripe_token`, `~/.ovh_credentials.json`, `~/.meta_credentials.json`, or CLI sessions (`~/.azure/`, `~/.linkedin_mcp/`, `~/.notebooklm-mcp-cli/`)—never inside committed `.env` files.
+3. **Auto-Index into Memory Bank**: Run `npm run memory:sync` (or let `.agents/hooks.json` run automatically). Memory Bank reads `~/.gemini/config/mcp_config.json`, masks secrets, counts available tool schemas, and updates `memory-bank/integrationsAndCustomizations.md`.
+4. **Verify Pre-Authorized Access**: Check `memory-bank/integrationsAndCustomizations.md` or run `/context` in chat to confirm `✅ AUTHENTICATED` status.
+
+### 7.2 Complete Live MCP Server Inventory (Examples)
+
+| Category | MCP Server | Bridge / Package | Tools | Auth Store / Session Example |
+| :--- | :--- | :--- | :---: | :--- |
+| **Apple & Mobile** | `apple` | `~/.gemini/antigravity/bin/apple_mcp.cjs` | 13 | Key `Y9V6TK5R8A` · `credentials/AuthKey.p8` (App Store Connect, TestFlight, Xcode Cloud) |
+| **Apple Mail** | `apple-mail` | `~/.local/bin/apple-mail-mcp` | 8 | Local `stdio` session (mailboxes, threads, attachments) |
+| **Cloud & Infra** | `azure-mcp` | `npx @azure/mcp@latest` | 74 | `~/.azure` CLI session (AKS, Key Vault, Postgres, Storage, Monitor) |
+| **Cloud & Edge** | `cloudflare` | `npx @cloudflare/mcp-server-cloudflare` | 89 | `CLOUDFLARE_API_TOKEN` (Workers, KV, R2, D1, Queues, DNS, AI) |
+| **Identity & OAuth** | `entra` | `~/.gemini/antigravity/bin/entra_mcp.cjs` | 4 | `az` Graph session `~/.azure` (Entra OAuth apps, redirect URIs, secrets) |
+| **DNS & Domains** | `ovh` | `~/.gemini/antigravity/bin/ovh_mcp.py` | 8 | `~/.ovh_credentials.json` (`ovh-eu` DNS zones, records, nameservers) |
+| **Source Control** | `github` | `@modelcontextprotocol/server-github` | 26 | `~/.github_token` PAT (repos, branches, PRs, issues, code search) |
+| **Design Registry** | `bleeding-edge-design-registry` | `/opt/homebrew/bin/node` | 4 | Local `stdio` session (design bricks, route recommendations, interaction audit) |
+| **Design & Diagrams** | `lucid` | `npx mcp-remote` (`https://mcp.lucid.app/mcp`) | 38 | OAuth2 cache `~/.mcp-auth/mcp-remote-v1` (ERDs, sequence & Mermaid diagrams) |
+| **UI Prototyping** | `stitch` *(3 accounts)* | `https://stitch.googleapis.com/mcp` | 18 | Multi-account OAuth (`jbb@avilo.capital`, `jbb@designengineering.io`, `jbouquet@gmail.com`) |
+| **Web & Sites** | `wix_mcp` | Wix Marketplace Plugin | 34 | Wix OAuth session (Headless, Studio Two, REST/SDK docs, site APIs) |
+| **AI Knowledge** | `notebooklm` | `~/.local/bin/notebooklm-mcp` | 55 | `~/.notebooklm-mcp-cli/profiles/designengineering` (`jbb@designengineering.io`) |
+| **Image Gen** | `midjourney` | `~/.gemini/antigravity/bin/midjourney_mcp.sh` | 25 | `~/Library/Application Support/mj` (Camoufox profile & `user_id`) |
+| **Video Gen** | `kling-ai_kling-ai` | Kling AI Marketplace Plugin | 18 | Kling AI account session (text/image-to-video, motion control) |
+| **Email & Comms** | `resend` | `npx resend-mcp` | 142 | `RESEND_API_KEY` (domains, templates, broadcasts, inbound threads, webhooks) |
+| **Payments** | `stripe` | `~/.gemini/antigravity/bin/stripe_mcp_bridge.cjs` | 10 | `~/.stripe_token` API key (docs, API search/read/write, analytics) |
+| **Social & Ads** | `meta` | `~/.gemini/antigravity/bin/meta_mcp.cjs` | 7 | `~/.meta_credentials.json` (Meta App permissions, test users, tokens) |
+| **Social** | `instagram` | `node` | 1 | `CHROME_USER_DATA_DIR` → `~/.instagram-mcp-chrome` |
+| **Professional** | `linkedin` | `~/.local/bin/linkedin-mcp` | 29 | `~/.linkedin_mcp` browser session (profile, posts, feed, messaging) |
+| **Media & Audio** | `spotify` | `/opt/homebrew/bin/node` | 31 | Local `stdio` session (playlists, playback, search) |
+| **NAS Storage** | `ugnas` | UGREEN NAS Plugin | — | Local NAS integration |
+
+> **Multi-Account Tip**: When a plugin or MCP server has multiple connected accounts (such as `stitch`), inspect connected identities with `list_plugin_accounts` and select a specific account for CLI commands using `AGY_ACCOUNT=<account>`.

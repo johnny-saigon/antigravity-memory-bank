@@ -34,7 +34,6 @@ flowchart LR
 <!-- ag-section:logical-features:start -->
 | Feature ID | Capability / Title | Status | Target Components |
 | :--- | :--- | :--- | :--- |
-| **`FEAT-148-ACT-4`** | 4. [FEAT-148-ACT-4] CLI Plugin Installer, Template Sync & E2E Verification | 🟢 DONE | `scripts/sync-living-docs.mjs`, `scripts/sync-memory-context.mjs`, `bricks/user-profile/adapters/templates/theme.adapter.template.ts` |
 | **`FEAT-150`** | Delete Ticket from Any Column in Kanban (CLI, Bridge, HTML & MCP App) | 🟢 DONE | `scripts/backlog.mjs`, `templates/scripts/backlog.mjs`, `mcp/src/server.mjs` |
 | **`FEAT-150-ACT-1`** | 1. [FEAT-150-ACT-1] CLI delete, HTTP Bridge /api/delete & Reference Integrity | 🟢 DONE | `bricks/user-profile/platforms/android/headless/CredentialManagerOAuthBridge.kt` |
 | **`FEAT-150-ACT-2`** | 2. [FEAT-150-ACT-2] Delete UI & Confirmation Modal Across All 4 Columns (MCP App + backlog.html) | 🟢 DONE | `scripts/backlog.mjs`, `bricks/user-profile/platforms/web/themed-ui/AvatarCropUploadModal.tsx`, `docs/BACKLOG.md` |
@@ -54,6 +53,7 @@ flowchart LR
 | **`FEAT-160`** | Selectable NotebookLM + Antigravity Automation Strategies & Proactive Notebook/Source Suggestion Engine | 🟢 DONE | `lib/notebooklm-advisor.mjs`, `scripts/notebooklm-advisor.mjs`, `templates/scripts/notebooklm-advisor.mjs` |
 | **`FEAT-161`** | Comprehensive 3-Part Memory Bank User Guide (AGY Setup, Project Management Infrastructure & AI/NotebookLM Workflows) | 🟢 DONE | `scripts/lint-memory.mjs`, `scripts/sync-memory-context.mjs`, `bricks/user-profile/platforms/ios/headless/UserProfileViewModel.swift` |
 | **`FEAT-162`** | Update Documentation, User Guide, Credits CheatSheet & Fleet for New Gemini Models (incl. Gemini Helium) | 🟢 DONE | `docs/CREDITS_CHEATSHEET.md`, `docs/user-guide/03-ai-workflows-and-notebooklm.md`, `scripts/lint-memory.mjs` |
+| **`FEAT-163`** | Add MCP Servers Installation & Pre-Authorized Inventory Section to User Guide Part 2 | 🟢 DONE | `docs/user-guide/02-project-management-infrastructure.md`, `templates/docs/user-guide/02-project-management-infrastructure.md` |
 <!-- ag-section:logical-features:end -->
 
 ---

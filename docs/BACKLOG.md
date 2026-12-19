@@ -971,6 +971,16 @@ This board tracks active development tickets, feature backlogs, architecture ini
 
 ---
 
+### FEAT-163: Add MCP Servers Installation & Pre-Authorized Inventory Section to User Guide Part 2
+- **Status:** Completed (`DONE`)
+- **Priority:** Medium
+- **Components:** `docs/user-guide/02-project-management-infrastructure.md`, `templates/docs/user-guide/02-project-management-infrastructure.md`
+- **Acceptance Criteria:**
+  - [x] Implement and verify Add MCP Servers Installation & Pre-Authorized Inventory Section to User Guide Part 2 across docs/user-guide/02-project-management-infrastructure.md, templates/docs/user-guide/02-project-management-infrastructure.md
+  - [x] Pass deterministic lint, typecheck, and automated test verification (npm test)
+
+---
+
 ## 2. Active Quality Assurance & Release Validation
 
 ### FEAT-111: Automated Zero-Dependency E2E CLI Test Suite (init, upgrade, sync, export, uninstall)

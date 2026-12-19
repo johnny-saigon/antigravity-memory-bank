@@ -4,7 +4,7 @@
 > [!NOTE]
 > **Correlated Backlog & Planning Mode**: Automatically synchronized with [`docs/backlog.json`](file:///Users/jbb/Documents/antigravity-memory-bank/docs/backlog.json), [`implementation_plan.md`](file:///Users/jbb/Documents/antigravity-memory-bank/docs/planning/implementation_plan.md), and [`walkthrough.md`](file:///Users/jbb/Documents/antigravity-memory-bank/docs/planning/walkthrough.md).
 > - **Current Phase**: v1.5 Unified Canonical Living Documentation Hierarchy & Deep Universal Harvester (`FEAT-121`), Hexagonal `user-profile` Brick (`FEAT-120`), & Correlated 3-Artifact Planning Mode (`22/22` backlog tickets `DONE`).
-> - **Backlog Progress**: `85/85` tickets completed (`0` in progress, `0` queued).
+> - **Backlog Progress**: `86/86` tickets completed (`0` in progress, `0` queued).
 
 ## 1. Context Discovery & Architectural Baseline
 - [x] Ingest Three-Tier Memory Hierarchy (`~/.gemini/GEMINI.md`, `.agents/rules/infra.md`, `memory-bank/*.md`)
@@ -105,3 +105,4 @@
 - [x] **[FEAT-160]** Selectable NotebookLM + Antigravity Automation Strategies & Proactive Notebook/Source Suggestion Engine
 - [x] **[FEAT-161]** Comprehensive 3-Part Memory Bank User Guide (AGY Setup, Project Management Infrastructure & AI/NotebookLM Workflows)
 - [x] **[FEAT-162]** Update Documentation, User Guide, Credits CheatSheet & Fleet for New Gemini Models (incl. Gemini Helium)
+- [x] **[FEAT-163]** Add MCP Servers Installation & Pre-Authorized Inventory Section to User Guide Part 2
