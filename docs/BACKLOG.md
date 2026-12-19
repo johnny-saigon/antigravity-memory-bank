@@ -961,6 +961,16 @@ This board tracks active development tickets, feature backlogs, architecture ini
 
 ---
 
+### FEAT-162: Update Documentation, User Guide, Credits CheatSheet & Fleet for New Gemini Models (incl. Gemini Helium)
+- **Status:** Completed (`DONE`)
+- **Priority:** High
+- **Components:** `docs/CREDITS_CHEATSHEET.md`, `docs/user-guide/03-ai-workflows-and-notebooklm.md`, `scripts/lint-memory.mjs`, `scripts/backlog.mjs`, `skills/`
+- **Acceptance Criteria:**
+  - [x] Implement and verify Update Documentation, User Guide, Credits CheatSheet & Fleet for New Gemini Models (incl. Gemini Helium) across docs/CREDITS_CHEATSHEET.md, docs/user-guide/03-ai-workflows-and-notebooklm.md, scripts/lint-memory.mjs, scripts/backlog.mjs, skills/
+  - [x] Pass deterministic lint, typecheck, and automated test verification (npm test)
+
+---
+
 ## 2. Active Quality Assurance & Release Validation
 
 ### FEAT-111: Automated Zero-Dependency E2E CLI Test Suite (init, upgrade, sync, export, uninstall)

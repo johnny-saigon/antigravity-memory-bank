@@ -34,7 +34,6 @@ flowchart LR
 <!-- ag-section:logical-features:start -->
 | Feature ID | Capability / Title | Status | Target Components |
 | :--- | :--- | :--- | :--- |
-| **`FEAT-148-ACT-3`** | 3. [FEAT-148-ACT-3] Memory & Rules, Credits/Usage, Fleet Worktrees & Bricks Tabs | 🟢 DONE | `scripts/lint-memory.mjs`, `scripts/sync-memory-context.mjs`, `bricks/user-profile/brick.json` |
 | **`FEAT-148-ACT-4`** | 4. [FEAT-148-ACT-4] CLI Plugin Installer, Template Sync & E2E Verification | 🟢 DONE | `scripts/sync-living-docs.mjs`, `scripts/sync-memory-context.mjs`, `bricks/user-profile/adapters/templates/theme.adapter.template.ts` |
 | **`FEAT-150`** | Delete Ticket from Any Column in Kanban (CLI, Bridge, HTML & MCP App) | 🟢 DONE | `scripts/backlog.mjs`, `templates/scripts/backlog.mjs`, `mcp/src/server.mjs` |
 | **`FEAT-150-ACT-1`** | 1. [FEAT-150-ACT-1] CLI delete, HTTP Bridge /api/delete & Reference Integrity | 🟢 DONE | `bricks/user-profile/platforms/android/headless/CredentialManagerOAuthBridge.kt` |
@@ -54,6 +53,7 @@ flowchart LR
 | **`FEAT-159`** | Fix GitHub Actions Memory Bank CI failures: ignore ephemeral git-ignored backlog.html links in docs/INDEX.md lint and serialize/rebase CI auto-sync pushes | 🟢 DONE | `scripts/lint-memory.mjs`, `scripts/sync-living-docs.mjs`, `templates/scripts/sync-living-docs.mjs` |
 | **`FEAT-160`** | Selectable NotebookLM + Antigravity Automation Strategies & Proactive Notebook/Source Suggestion Engine | 🟢 DONE | `lib/notebooklm-advisor.mjs`, `scripts/notebooklm-advisor.mjs`, `templates/scripts/notebooklm-advisor.mjs` |
 | **`FEAT-161`** | Comprehensive 3-Part Memory Bank User Guide (AGY Setup, Project Management Infrastructure & AI/NotebookLM Workflows) | 🟢 DONE | `scripts/lint-memory.mjs`, `scripts/sync-memory-context.mjs`, `bricks/user-profile/platforms/ios/headless/UserProfileViewModel.swift` |
+| **`FEAT-162`** | Update Documentation, User Guide, Credits CheatSheet & Fleet for New Gemini Models (incl. Gemini Helium) | 🟢 DONE | `docs/CREDITS_CHEATSHEET.md`, `docs/user-guide/03-ai-workflows-and-notebooklm.md`, `scripts/lint-memory.mjs` |
 <!-- ag-section:logical-features:end -->
 
 ---

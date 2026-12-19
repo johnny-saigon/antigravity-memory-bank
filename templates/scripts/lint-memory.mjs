@@ -148,25 +148,32 @@ function findLatestBrainStats({ resetWatermark = false } = {}) {
 const AGY_MODEL_FAMILIES = {
   googleGemini: [
     {
-      name: 'Gemini 4 Hydrogen (Low | Medium | High | XHigh)',
+      name: 'Gemini Hydrogen (Low | Medium | High | Extra/XHigh)',
       ids: ['gemini-4-hydrogen-low', 'gemini-4-hydrogen-medium', 'gemini-4-hydrogen-high', 'gemini-4-hydrogen-xhigh'],
-      pool: 'Google Quota Pool',
-      burn: '1.0x–1.8x (Baseline / Agile)',
-      bestFor: 'Lowest-burn baseline for micro-tasks, CSS/copy tweaks, docs formatting, test runs, fast coding & XHigh single-module reasoning bursts'
+      pool: 'Google Quota Pool (All Plans)',
+      burn: '1.0x–1.5x (Lowest Baseline)',
+      bestFor: 'Lowest-burn baseline for micro-tasks, CSS/copy tweaks, docs formatting, test runs, quick scripts & Extra/XHigh single-module bursts'
     },
     {
-      name: 'Gemini 4 Neon (Low | Medium | High | XHigh)',
+      name: 'Gemini Helium (Low | Medium | High [default] | Extra/XHigh)',
+      ids: ['gemini-helium-low', 'gemini-helium-medium', 'gemini-helium-high', 'gemini-helium-xhigh'],
+      pool: 'Google Quota Pool (All Plans)',
+      burn: '1.2x–2.0x (Fast Everyday Coding & Executor)',
+      bestFor: 'NEW! Fast everyday coding & maintenance (boilerplate, package upgrades, unit tests, docs, scripts) and ideal Orchestrator Executor'
+    },
+    {
+      name: 'Gemini Neon (Low | Medium | High | Extra/XHigh)',
       ids: ['gemini-4-neon-low', 'gemini-4-neon-medium', 'gemini-4-neon-high', 'gemini-4-neon-xhigh'],
-      pool: 'Google Quota Pool',
-      burn: '2.0x–3.0x (Best Daily Q/C ROI)',
+      pool: 'Google Quota Pool (Paid Pro / Ultra / Enterprise)',
+      burn: '2.0x–3.0x (Best Daily ROI)',
       bestFor: '80% of standard feature & bug tickets, executing approved /backlog-plan sub-tickets, and UI/API work'
     },
     {
-      name: 'Gemini 4 Carbon (Low | Medium | High)',
+      name: 'Gemini Carbon (Low | Medium | High)',
       ids: ['gemini-4-carbon-low', 'gemini-4-carbon-medium', 'gemini-4-carbon-high'],
-      pool: 'Google Quota Pool',
+      pool: 'Google Quota Pool (Paid Pro / Ultra / Enterprise)',
       burn: '3.5x–4.5x (Google Frontier / Deep Systems)',
-      bestFor: 'Stage-A /backlog-plan blueprints, multi-file backend/DB/OAuth systems, state machines, and P0 root-cause diagnosis (1-2 turns, then switch down!)'
+      bestFor: 'Stage-A /backlog-plan blueprints, distributed systems, DB/OAuth adapters, concurrency races, and P0 root-cause diagnosis (1-2 turns, then switch down!)'
     }
   ],
   externalModels: [

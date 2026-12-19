@@ -15,7 +15,7 @@ When the user invokes `/credits`:
    - **Active Delta Drain vs. Preserved Session Archive**: Estimated tokens/turn from the **active delta** accumulated since the last `/start` / `/clear` watermark (`🟢 Optimal < 25k`, `🟡 Caution 25k–75k`, or `🔴 Credit Bleed > 75k`), while confirming 100% of `transcript.jsonl` remains safely preserved on disk.
    - **Backlog-First & Separate Planning Credit Economics**: Explicitly tell the user whether creating a 0-token backlog ticket first and separating `/backlog-plan` (Stage A frontier model) from `/backlog-start` (Stage B workhorse model) will save `55%–80%` credits on their current work, or if their task is small enough (`1–2` files) to skip `/plan` and run directly on `Gemini 4 Hydrogen` / `Gemini 4 Neon`.
    - **Dual Quota-Pool Balancing & Orchestrator Guardrails**:
-     - **Pool 1 (Google Quota)**: `Gemini 4 (Hydrogen / Neon / Carbon)`, and `Orchestrator (Neon / Carbon)`.
+     - **Pool 1 (Google Quota)**: `Gemini (Hydrogen / Helium / Neon / Carbon)` and `Orchestrator (Neon / Carbon)`.
      - **Pool 2 (External Quota — Independent Reset Clock)**: `Claude Sonnet 5.5` and `Claude Opus 5.5`.
      - Remind the user to balance between pools before hitting a reset limit, and **never** leave an Orchestrator or Opus 5.5 active for routine single-file edits.
    - **Overage Hard-Stop Checklist**: Verify that the **Google One / Antigravity "Toggle for overage"** is turned **OFF** so Antigravity stops at the 20x baseline limit instead of burning paid top-up credits.

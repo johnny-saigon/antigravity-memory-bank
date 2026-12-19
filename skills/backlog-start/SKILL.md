@@ -17,10 +17,10 @@ Execute the following phases autonomously:
    - Switch the active agent to the user's chosen Stage B coding model via `swarm({ action: "model", model: "<model_id>" })` (if supported by the active runtime) and proceed immediately to Phase 1 without re-asking.
 2. **If `--model` Was Omitted** (user typed `/backlog-start <ID>` directly in the prompt window):
    - Call **`ask_question`** to present the 4 ranked Stage B AGY Coding Model options (saving `55%–80%` credits vs. frontier planning models):
-     - `(Recommended) Gemini 4 Neon (Medium) [2–3x · Google Pool] — Best daily Stage B workhorse for 80% of READY tickets`
+     - `(Recommended) Gemini Neon (Medium) [2–3x · Google Pool] — Best daily Stage B workhorse for 80% of READY tickets`
+     - `Gemini Helium (High) [1.2–2x · Google Pool · All Plans] — Fast everyday coding, unit tests, docs & scaffolding`
      - `Claude Sonnet 5.5 (Medium) [2.5–4x · External Pool] — Surgical TypeScript/React/UI code on separate quota clock`
-     - `Gemini 4 Hydrogen (Low/Medium) [1.0–1.5x · Google Pool] — Lowest credit burn for 1–2 file UI, CSS, copy, docs, or simple CRUD`
-     - `Claude Sonnet 5.5 (Low) [2.5x · External Pool] — Cost-effective external quota offload when saving Google quota`
+     - `Gemini Hydrogen (Low/Medium) [1.0–1.5x · Google Pool · All Plans] — Lowest credit burn for 1–2 file UI, CSS, copy, or docs`
    - Once the user selects a coding model, call `swarm({ action: "model", model: "<selected_model_id>" })` and execute Phase 1!
 
 ---

@@ -1,6 +1,6 @@
 {
   "version": "1.0.0",
-  "lastUpdated": "2026-12-19T11:49:36.933Z",
+  "lastUpdated": "2026-12-19T11:54:27.899Z",
   "project": "antigravity-memory-bank",
   "tasks": [
     {
@@ -4117,6 +4117,67 @@
       "plannedAt": "2026-12-13T13:23:26.780Z",
       "startedAt": "2026-12-19T11:46:21.072Z",
       "completedAt": "2026-12-19T11:49:36.592Z"
+    },
+    {
+      "id": "FEAT-162",
+      "type": "feature",
+      "title": "Update Documentation, User Guide, Credits CheatSheet & Fleet for New Gemini Models (incl. Gemini Helium)",
+      "status": "done",
+      "priority": "high",
+      "components": [
+        "docs/CREDITS_CHEATSHEET.md",
+        "docs/user-guide/03-ai-workflows-and-notebooklm.md",
+        "scripts/lint-memory.mjs",
+        "scripts/backlog.mjs",
+        "skills/"
+      ],
+      "attachments": [],
+      "description": "",
+      "spec": "",
+      "acceptanceCriteria": [
+        "Implement and verify Update Documentation, User Guide, Credits CheatSheet & Fleet for New Gemini Models (incl. Gemini Helium) across docs/CREDITS_CHEATSHEET.md, docs/user-guide/03-ai-workflows-and-notebooklm.md, scripts/lint-memory.mjs, scripts/backlog.mjs, skills/",
+        "Pass deterministic lint, typecheck, and automated test verification (npm test)"
+      ],
+      "annotations": {
+        "annotatedAt": "2026-12-19T11:50:34.319Z",
+        "complexityTier": "tier3_two_stage_plan",
+        "recommendedPlanModel": "Gemini 4 Argon (High) / Gemini 4 Carbon (High)",
+        "recommendedCodeModel": "Gemini 4 Neon (Medium) / Claude Sonnet 5.5 (Medium)",
+        "estimatedSavings": "55%–80% via Two-Stage Split Routing (Plan -> READY -> Code)"
+      },
+      "actionItems": [
+        {
+          "id": "FEAT-162-ACT-1",
+          "text": "Implement and verify Update Documentation, User Guide, Credits CheatSheet & Fleet for New Gemini Models (incl. Gemini Helium) across docs/CREDITS_CHEATSHEET.md, docs/user-guide/03-ai-workflows-and-notebooklm.md, scripts/lint-memory.mjs, scripts/backlog.mjs, skills/",
+          "owner": "antigravity",
+          "done": true
+        },
+        {
+          "id": "FEAT-162-ACT-2",
+          "text": "Pass deterministic lint, typecheck, and automated test verification (npm test)",
+          "owner": "antigravity",
+          "done": true
+        }
+      ],
+      "branch": "main",
+      "worktree": "antigravity-memory-bank",
+      "activeBranches": [
+        "main"
+      ],
+      "startedAt": "2026-12-19T11:50:34.516Z",
+      "stateHistory": [
+        {
+          "status": "in_progress",
+          "activity": "coding",
+          "at": "2026-12-19T11:50:34.516Z"
+        },
+        {
+          "status": "done",
+          "activity": null,
+          "at": "2026-12-19T11:54:27.554Z"
+        }
+      ],
+      "completedAt": "2026-12-19T11:54:27.554Z"
     }
   ],
   "milestones": [

@@ -1080,7 +1080,8 @@ describe('FEAT-111: Zero-Dependency E2E CLI Lifecycle (init, upgrade, sync, expo
     assert.match(html, /id="multiSelectActionBar"/, 'backlog.html must provide floating multi-ticket batch action bar');
     assert.match(html, /toggleTicketMultiSelect/, 'TO DO & READY cards must wire multi-select checkboxes');
     assert.match(html, /openBatchModelSelector/, 'Multi-select bar must open batch Plan / Orchestrator Code selector');
-    assert.match(html, /orchestrator-carbon-high/, 'Model selector must offer Google Orchestrator simultaneous execution');
+    assert.match(html, /gemini-pro-orchestrator/, 'Model selector must offer Google Orchestrator (Carbon/Neon) execution');
+    assert.match(html, /gemini-helium-high/, 'Model selector must offer Gemini Helium (High) everyday coding model');
     assert.match(bridgeSrc, /myCount >= c\.maxOther/, 'findTargetBrainDirs must never allow sibling-mention hijack across repos');
 
     // 2. Verify live POST /api/backlog-add-isolated adds an annotated TO DO ticket while leaving activePlanTaskIds, WIP, and implementation_plan.md untouched

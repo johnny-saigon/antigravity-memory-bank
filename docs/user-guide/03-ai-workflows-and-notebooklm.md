@@ -53,16 +53,16 @@ During `/backlog-start <ID>`, Antigravity enforces strict execution discipline:
 
 ---
 
-## 3. AGY 19-Variant Model Roster, Two-Stage Split Routing & `/effort`
+## 3. AGY Live 23-Variant Model Roster, Two-Stage Split Routing & `/effort`
 
-Antigravity gives you **3 model families** across **2 independent quota pools** (Google Quota Pool vs. External Quota Pool). Pair `/effort [low|medium|high|xhigh]` (agent workflow rigor & turn budget) with the AGY Model Picker's thinking depth:
+Antigravity gives you **3 model families** across **2 independent quota pools** (Google Quota Pool vs. External Quota Pool), plus personal **Bring Your Own Gemini API Key** (`Settings > Models > API Keys` in Antigravity App `v2.38.0+`). Pair `/effort [low|medium|high|xhigh]` (agent workflow rigor & turn budget) with the AGY Model Picker's thinking depth (`Low`, `Medium`, `High`, and **`Extra`/`xhigh`** on `Neon`, `Helium`, and `Hydrogen`):
 
 | Task Complexity | Planning Strategy | Recommended AGY Model (Google Pool) | External Pool Alternative | `/effort` |
 | :--- | :--- | :--- | :--- | :---: |
-| **Micro / Boilerplate** (`1` file, CSS, copy, docs) | **Skip `/plan`** (saves `~50%`) | **Gemini 4 Hydrogen (Low/Med)** (`1.0x–1.5x`) | **Claude Sonnet 5.5 (Low)** (`2.5x`) | `low` (`≤ 4` turns) |
-| **Standard Feature / Bug** (`1–2` files, clear spec) | Ticket-first (`0` tokens), optional `/plan` | **Gemini 4 Neon (Medium/High)** (`2.0x–3.0x`) | **Claude Sonnet 5.5 (Medium)** (`2.5x–4.0x`) | `medium` (`≤ 6` turns) |
-| **Complex / Multi-File / P0** (`>= 3` files, OAuth, DB) | **Two-Stage Split Routing** (saves `55%–80%`): Stage A `/backlog-plan` → **Switch DOWN** for Stage B `/backlog-start` | Stage A: **Gemini 4 Carbon (High)** (`3.5x–4.5x`)<br>Stage B: **Gemini 4 Neon (Medium)** (`2.0x–2.5x`) | Stage A: **Claude Opus 5.5 (Med/High)** (`6x–9x`)<br>Stage B: **Claude Sonnet 5.5 (Medium)** (`2.5x–4x`) | `high` → `medium` |
-| **Parallel Multi-Subsystem Swarm** (`>= 5` modules) | `/backlog-plan` + `split` into independent sub-tickets | **Orchestrator (Neon / Carbon)** (`3.0x–6.5x`) dispatching Hydrogen/Neon workers | — | `xhigh` |
+| **Micro / Boilerplate / Docs / Tests** (`1` file, CSS, copy, scripts) | **Skip `/plan`** (saves `~50%`) | **Gemini Hydrogen (Low/Med)** (`1.0x–1.5x`) · **Gemini Helium (Med/High [default])** (`1.2x–2.0x` — *all plans incl. Free/Plus*) | **Claude Sonnet 5.5 (Low)** (`2.5x`) | `low` (`≤ 4` turns) |
+| **Standard Feature / Bug** (`1–2` files, clear spec) | Ticket-first (`0` tokens), optional `/plan` | **Gemini Neon (Medium/High)** (`2.0x–3.0x`) · **Gemini Helium (High/Extra)** | **Claude Sonnet 5.5 (Medium)** (`2.5x–4.0x`) | `medium` (`≤ 6` turns) |
+| **Complex / Multi-File / P0** (`>= 3` files, OAuth, DB) | **Two-Stage Split Routing** (saves `55%–80%`): Stage A `/backlog-plan` → **Switch DOWN** for Stage B `/backlog-start` | Stage A: **Gemini Carbon (High)** (`3.5x–4.5x`)<br>Stage B: **Gemini Neon (Medium)** or **Gemini Helium (High)** | Stage A: **Claude Opus 5.5 (Med/High)** (`6x–9x`)<br>Stage B: **Claude Sonnet 5.5 (Medium)** (`2.5x–4x`) | `high` → `medium` |
+| **Planner + Executor Handoff** (Multi-file features & refactors) | Configure Planner & Executor inside `/model` *(standalone `/effort` doesn't apply)* | **Orchestrator (Neon / Carbon)** pairing Planner (`Neon`/`Carbon`) with Executor (**`Helium`**/`Hydrogen`/`Neon`) | Planner: `Opus 5.5` → Executor: `Sonnet 5.5` | `/model` |
 
 > **Inspect Anytime**: Run **`/context`** (loaded rules & token footprint), **`/credits`** (pool drain & Two-Stage ROI), **`/usage`** (session telemetry), or **`npm run backlog advise [ID]`**.
 
